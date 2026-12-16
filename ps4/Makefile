@@ -1,3 +1,5 @@
+.RECIPEPREFIX = >
+
 TITLE       := PS4 USB Net
 VERSION     := 01.00
 TITLE_ID    := BREW01352
@@ -19,36 +21,36 @@ _mk := $(shell mkdir -p $(INTDIR) sce_sys/about sce_module)
 all: $(CONTENT_ID).pkg
 
 $(CONTENT_ID).pkg: pkg.gp4
-$(TOOLCHAIN)/bin/linux/PkgTool.Core pkg_build $< .
+> $(TOOLCHAIN)/bin/linux/PkgTool.Core pkg_build $< .
 
 pkg.gp4: eboot.bin sce_sys/about/right.sprx sce_sys/param.sfo sce_sys/icon0.png
-$(TOOLCHAIN)/bin/linux/create-gp4 -out $@ --content-id=$(CONTENT_ID) --files "$^"
+> $(TOOLCHAIN)/bin/linux/create-gp4 -out $@ --content-id=$(CONTENT_ID) --files "$^"
 
 sce_sys/about/right.sprx:
-cp $(TOOLCHAIN)/samples/networking/sce_sys/about/right.sprx $@
+> cp $(TOOLCHAIN)/samples/networking/sce_sys/about/right.sprx $@
 
 sce_sys/icon0.png:
-cp $(TOOLCHAIN)/samples/networking/sce_sys/icon0.png $@
+> cp $(TOOLCHAIN)/samples/networking/sce_sys/icon0.png $@
 
 sce_sys/param.sfo: Makefile
-$(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_new $@
-$(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ APP_TYPE --type Integer --maxsize 4 --value 1
-$(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ APP_VER --type Utf8 --maxsize 8 --value '$(VERSION)'
-$(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ ATTRIBUTE --type Integer --maxsize 4 --value 0
-$(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ CATEGORY --type Utf8 --maxsize 4 --value 'gd'
-$(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ CONTENT_ID --type Utf8 --maxsize 48 --value '$(CONTENT_ID)'
-$(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
-$(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ SYSTEM_VER --type Integer --maxsize 4 --value 0
-$(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ TITLE --type Utf8 --maxsize 128 --value '$(TITLE)'
-$(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ TITLE_ID --type Utf8 --maxsize 12 --value '$(TITLE_ID)'
-$(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value '$(VERSION)'
+> $(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_new $@
+> $(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ APP_TYPE --type Integer --maxsize 4 --value 1
+> $(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ APP_VER --type Utf8 --maxsize 8 --value '$(VERSION)'
+> $(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ ATTRIBUTE --type Integer --maxsize 4 --value 0
+> $(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ CATEGORY --type Utf8 --maxsize 4 --value 'gd'
+> $(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ CONTENT_ID --type Utf8 --maxsize 48 --value '$(CONTENT_ID)'
+> $(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+> $(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ SYSTEM_VER --type Integer --maxsize 4 --value 0
+> $(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ TITLE --type Utf8 --maxsize 128 --value '$(TITLE)'
+> $(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ TITLE_ID --type Utf8 --maxsize 12 --value '$(TITLE_ID)'
+> $(TOOLCHAIN)/bin/linux/PkgTool.Core sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value '$(VERSION)'
 
 eboot.bin: $(OBJS)
-ld.lld $(OBJS) -o $(INTDIR)/ps4_usb_net.elf $(LDFLAGS)
-$(TOOLCHAIN)/bin/linux/create-fself -in=$(INTDIR)/ps4_usb_net.elf -out=$(INTDIR)/ps4_usb_net.oelf --eboot "eboot.bin" --paid 0x3800000000000011
+> ld.lld $(OBJS) -o $(INTDIR)/ps4_usb_net.elf $(LDFLAGS)
+> $(TOOLCHAIN)/bin/linux/create-fself -in=$(INTDIR)/ps4_usb_net.elf -out=$(INTDIR)/ps4_usb_net.oelf --eboot "eboot.bin" --paid 0x3800000000000011
 
 $(INTDIR)/%.o: src/%.cpp
-clang++ $(CXXFLAGS) -o $@ $<
+> clang++ $(CXXFLAGS) -o $@ $<
 
 clean:
-rm -rf $(INTDIR) $(CONTENT_ID).pkg pkg.gp4 eboot.bin sce_sys/param.sfo
+> rm -rf $(INTDIR) $(CONTENT_ID).pkg pkg.gp4 eboot.bin sce_sys/param.sfo
