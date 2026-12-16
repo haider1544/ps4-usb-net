@@ -12,8 +12,8 @@ LIBS        := -lc -lkernel -lc++
 CPPFILES    := $(wildcard src/*.cpp)
 OBJS        := $(patsubst src/%.cpp, $(INTDIR)/%.o, $(CPPFILES))
 
-CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -O2 -Wall -isysroot $(TOOLCHAIN)
-CXXFLAGS    := $(CFLAGS) -std=c++17 -isystem $(TOOLCHAIN)/include/c++/v1
+CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -O2 -Wall -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
+CXXFLAGS    := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -O2 -Wall -std=c++17 -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include/c++/v1 -isystem $(TOOLCHAIN)/include
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 
 _mk := $(shell mkdir -p $(INTDIR) sce_sys/about sce_module)
