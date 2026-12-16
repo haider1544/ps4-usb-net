@@ -109,8 +109,12 @@ int main() {
             bool ok = true;
             while (ok) {
                 poll_http_status();
-                ok = adb.poll_usb(on_usb_data, &ctx, 10);
-                relay.poll_sockets(5);
+                for (int i = 0; i < 16; ++i) {
+                    int pr = adb.poll_usb(on_usb_data, &ctx, i == 0 ? 2 : 1);
+                    if (pr < 0) { ok = false; break; }
+                    if (pr == 0) break;
+                }
+                if (ok) relay.poll_sockets(2, !adb.tx_busy());
             }
             app_log::log("Tunnel closed, retrying...");
             for (int k = 0; k < 10; ++k) { poll_http_status(); usleep(100000); }

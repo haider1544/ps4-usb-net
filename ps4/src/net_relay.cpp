@@ -70,6 +70,8 @@ struct TcpSession {
     uint32_t my_seq, phone_seq;
     uint16_t ip_id;
     uint64_t last_active;
+    std::vector<uint8_t> tx_to_remote;
+    bool fin_pending;
 };
 
 struct Relay::Impl {
@@ -137,6 +139,20 @@ struct Relay::Impl {
         send_fn(pkt, sizeof(IpHeader) + sizeof(TcpHeader) + len, user);
     }
 
+    bool flush_tcp_remote(TcpSession& s) {
+        while (!s.tx_to_remote.empty()) {
+            ssize_t sent = ::send(s.fd, s.tx_to_remote.data(), s.tx_to_remote.size(), 0);
+            if (sent > 0) {
+                s.tx_to_remote.erase(s.tx_to_remote.begin(), s.tx_to_remote.begin() + sent);
+            } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
+
     void handle_udp(const IpHeader* ip, const uint8_t* l4, size_t l4_len) {
         if (l4_len < sizeof(UdpHeader)) return;
         const auto* udp = reinterpret_cast<const UdpHeader*>(l4);
@@ -201,7 +217,7 @@ struct Relay::Impl {
             dst.sin_port = tcp->dest;
             int rc = ::connect(fd, reinterpret_cast<struct sockaddr*>(&dst), sizeof(dst));
             TcpSession ns{ip->saddr, ip->daddr, tcp->source, tcp->dest, fd, TcpState::SYN_SENT,
-                          0x10000000u + static_cast<uint32_t>(t * 1024), seq + 1, 1, t};
+                          0x10000000u + static_cast<uint32_t>(t * 1024), seq + 1, 1, t, {}, false};
             if (rc == 0) {
                 ns.state = TcpState::ESTABLISHED;
                 send_tcp_to_phone(ns, TCP_SYN | TCP_ACK, nullptr, 0);
@@ -218,16 +234,26 @@ struct Relay::Impl {
         s.last_active = t;
         if (payload_len > 0 && s.state == TcpState::ESTABLISHED) {
             if (seq == s.phone_seq) {
-                ssize_t sent = ::send(s.fd, payload, payload_len, 0);
-                if (sent > 0) s.phone_seq += static_cast<uint32_t>(sent);
+                s.tx_to_remote.insert(s.tx_to_remote.end(), payload, payload + payload_len);
+                s.phone_seq += static_cast<uint32_t>(payload_len);
+                if (!flush_tcp_remote(s)) {
+                    send_tcp_to_phone(s, TCP_RST | TCP_ACK, nullptr, 0);
+                    ::close(s.fd);
+                    tcp_sessions.erase(tcp_sessions.begin() + idx);
+                    return;
+                }
             }
             send_tcp_to_phone(s, TCP_ACK, nullptr, 0);
         }
         if (tcp->flags & TCP_FIN) {
             if (seq + payload_len == s.phone_seq || payload_len == 0) s.phone_seq += 1;
-            send_tcp_to_phone(s, TCP_FIN | TCP_ACK, nullptr, 0);
-            ::close(s.fd);
-            tcp_sessions.erase(tcp_sessions.begin() + idx);
+            if (s.tx_to_remote.empty()) {
+                send_tcp_to_phone(s, TCP_FIN | TCP_ACK, nullptr, 0);
+                ::close(s.fd);
+                tcp_sessions.erase(tcp_sessions.begin() + idx);
+            } else {
+                s.fin_pending = true;
+            }
         }
     }
 };
@@ -254,7 +280,7 @@ void Relay::handle_phone_packet(const uint8_t* pkt, size_t len) {
     else if (ip->protocol == 6) impl_->handle_tcp(ip, pkt + ihl, tot - ihl);
 }
 
-void Relay::poll_sockets(int timeout_ms) {
+void Relay::poll_sockets(int timeout_ms, bool allow_tcp_read) {
     size_t n_udp = impl_->udp_sessions.size(), n_tcp = impl_->tcp_sessions.size();
     if (n_udp + n_tcp == 0) {
         if (timeout_ms > 0) usleep(static_cast<useconds_t>(timeout_ms) * 1000);
@@ -263,7 +289,16 @@ void Relay::poll_sockets(int timeout_ms) {
     std::vector<struct pollfd> fds;
     fds.reserve(n_udp + n_tcp);
     for (const auto& s : impl_->udp_sessions) fds.push_back({s.fd, POLLIN, 0});
-    for (const auto& s : impl_->tcp_sessions) fds.push_back({s.fd, static_cast<short>(s.state == TcpState::SYN_SENT ? POLLOUT : POLLIN), 0});
+    for (const auto& s : impl_->tcp_sessions) {
+        short ev = 0;
+        if (s.state == TcpState::SYN_SENT) {
+            ev = POLLOUT;
+        } else if (s.state == TcpState::ESTABLISHED) {
+            if (allow_tcp_read) ev |= POLLIN;
+            if (!s.tx_to_remote.empty()) ev |= POLLOUT;
+        }
+        fds.push_back({s.fd, ev, 0});
+    }
 
     int rc = ::poll(fds.data(), static_cast<nfds_t>(fds.size()), timeout_ms);
     uint64_t t = now_sec();
@@ -284,11 +319,26 @@ void Relay::poll_sockets(int timeout_ms) {
                 ::getsockopt(s.fd, SOL_SOCKET, SO_ERROR, &err, &elen);
                 if (err == 0) { s.state = TcpState::ESTABLISHED; s.last_active = t; impl_->send_tcp_to_phone(s, TCP_SYN | TCP_ACK, nullptr, 0); }
                 else { impl_->send_tcp_to_phone(s, TCP_RST | TCP_ACK, nullptr, 0); s.state = TcpState::CLOSED; }
-            } else if (s.state == TcpState::ESTABLISHED && (rev & (POLLIN | POLLERR | POLLHUP))) {
-                uint8_t buf[1460];
-                ssize_t n = ::recv(s.fd, buf, sizeof(buf), 0);
-                if (n > 0) { s.last_active = t; impl_->send_tcp_to_phone(s, TCP_PSH | TCP_ACK, buf, static_cast<size_t>(n)); }
-                else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) { impl_->send_tcp_to_phone(s, TCP_FIN | TCP_ACK, nullptr, 0); s.state = TcpState::CLOSED; }
+            } else if (s.state == TcpState::ESTABLISHED) {
+                if ((rev & POLLOUT) && !s.tx_to_remote.empty()) {
+                    s.last_active = t;
+                    if (!impl_->flush_tcp_remote(s)) {
+                        impl_->send_tcp_to_phone(s, TCP_RST | TCP_ACK, nullptr, 0);
+                        s.state = TcpState::CLOSED;
+                        continue;
+                    }
+                    if (s.fin_pending && s.tx_to_remote.empty()) {
+                        impl_->send_tcp_to_phone(s, TCP_FIN | TCP_ACK, nullptr, 0);
+                        s.state = TcpState::CLOSED;
+                        continue;
+                    }
+                }
+                if (allow_tcp_read && (rev & (POLLIN | POLLERR | POLLHUP))) {
+                    uint8_t buf[1460];
+                    ssize_t n = ::recv(s.fd, buf, sizeof(buf), 0);
+                    if (n > 0) { s.last_active = t; impl_->send_tcp_to_phone(s, TCP_PSH | TCP_ACK, buf, static_cast<size_t>(n)); }
+                    else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) { impl_->send_tcp_to_phone(s, TCP_FIN | TCP_ACK, nullptr, 0); s.state = TcpState::CLOSED; }
+                }
             }
         }
     }

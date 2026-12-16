@@ -54,7 +54,7 @@ public:
     Relay(SendPacketFn send_fn, void* user);
     ~Relay();
     void handle_phone_packet(const uint8_t* pkt, size_t len);
-    void poll_sockets(int timeout_ms);
+    void poll_sockets(int timeout_ms, bool allow_tcp_read = true);
     void reset();
 private:
     struct Impl;

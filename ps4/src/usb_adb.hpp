@@ -17,9 +17,10 @@ public:
     bool connect_device();
     bool open_tunnel(const char* service = "tcp:31416");
     bool send_tunnel_data(const uint8_t* data, size_t len);
-    bool poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms);
+    int poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms);
     void disconnect();
     bool is_tunnel_open() const { return tunnel_open_; }
+    bool tx_busy() const { return tx_queue_.size() >= 64; }
 
 private:
     bool send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void* data, uint32_t len);

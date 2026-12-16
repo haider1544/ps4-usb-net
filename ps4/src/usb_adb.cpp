@@ -311,43 +311,51 @@ bool AdbUsb::open_tunnel(const char* service) {
 
 void AdbUsb::flush_tx() {
     if (!tunnel_open_ || !peer_ready_ || tx_queue_.empty()) return;
-    const auto& pkt = tx_queue_.front();
-    if (send_packet(A_WRTE, local_id_, remote_id_, pkt.data(), static_cast<uint32_t>(pkt.size()))) {
+    std::vector<uint8_t> batch;
+    batch.reserve(32768);
+    size_t count = 0;
+    for (const auto& pkt : tx_queue_) {
+        if (!batch.empty() && batch.size() + pkt.size() > 32768) break;
+        batch.insert(batch.end(), pkt.begin(), pkt.end());
+        ++count;
+    }
+    if (send_packet(A_WRTE, local_id_, remote_id_, batch.data(), static_cast<uint32_t>(batch.size()))) {
         peer_ready_ = false;
-        tx_queue_.pop_front();
+        for (size_t i = 0; i < count; ++i) tx_queue_.pop_front();
     }
 }
 
 bool AdbUsb::send_tunnel_data(const uint8_t* data, size_t len) {
     if (!tunnel_open_) return false;
-    if (tx_queue_.size() >= 256) tx_queue_.pop_front();
     tx_queue_.emplace_back(data, data + len);
     flush_tx();
     return true;
 }
 
-bool AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
-    if (!dev_handle_) return false;
+int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
+    if (!dev_handle_) return -1;
     uint8_t buf[65536];
     uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
-    if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), timeout_ms)) return true;
+    if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), timeout_ms)) return 0;
     if (cmd == A_OKAY && a1 == local_id_) {
         if (!tunnel_open_) app_log::log("[adb] Tunnel OPEN (remote_id=%u)", a0);
         remote_id_ = a0;
         tunnel_open_ = true;
         peer_ready_ = true;
         flush_tx();
+        return 1;
     } else if (cmd == A_WRTE && a1 == local_id_) {
         send_packet(A_OKAY, local_id_, remote_id_, nullptr, 0);
         if (on_data && len > 0) on_data(buf, len, user);
+        return 1;
     } else if (cmd == A_CLSE && a1 == local_id_) {
         app_log::log("[adb] Tunnel CLSE");
         tunnel_open_ = false;
         peer_ready_ = false;
         tx_queue_.clear();
-        return false;
+        return -1;
     }
-    return true;
+    return 1;
 }
 
 } // namespace usb_adb
