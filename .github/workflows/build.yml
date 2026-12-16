@@ -1,0 +1,55 @@
+name: Build PS4 PKG & Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build-ps4:
+    runs-on: ubuntu-24.04
+    env:
+      OO_PS4_TOOLCHAIN: /opt/OpenOrbis/PS4Toolchain
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM 18 & OpenSSL 1.1
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18 llvm-18 make curl ca-certificates
+          sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
+          sudo ln -sf /usr/bin/clang++-18 /usr/local/bin/clang++
+          sudo ln -sf /usr/bin/ld.lld-18 /usr/local/bin/ld.lld
+          curl -fsSL -o /tmp/libssl.deb http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb
+          sudo dpkg -i /tmp/libssl.deb && rm -f /tmp/libssl.deb
+      - name: Install OpenOrbis v0.5.4
+        run: |
+          curl -fsSL -o /tmp/oo.tar.gz https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+          sudo mkdir -p /opt && sudo tar xzf /tmp/oo.tar.gz -C /opt && rm -f /tmp/oo.tar.gz
+      - name: Build PS4 PKG
+        working-directory: ps4
+        run: make
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ps4-usb-net-pkg
+          path: ps4/*.pkg
+
+  build-android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Build Debug APK
+        working-directory: android
+        run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ps4-usb-net-apk
+          path: android/app/build/outputs/apk/debug/*.apk

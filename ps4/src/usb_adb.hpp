@@ -1,0 +1,36 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+
+namespace usb_adb {
+
+using OnTunnelDataFn = void (*)(const uint8_t* data, size_t len, void* user);
+
+class AdbUsb {
+public:
+    AdbUsb();
+    ~AdbUsb();
+
+    bool init();
+    bool connect_device();
+    bool open_tunnel(const char* service = "localabstract:ps4usbnet");
+    bool send_tunnel_data(const uint8_t* data, size_t len);
+    bool poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms);
+    void disconnect();
+    bool is_tunnel_open() const { return tunnel_open_; }
+
+private:
+    bool send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void* data, uint32_t len);
+    bool recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t* buf, uint32_t* len, uint32_t max_len, int timeout_ms);
+
+    void* dev_handle_ = nullptr;
+    int iface_num_ = -1;
+    uint8_t ep_in_ = 0;
+    uint8_t ep_out_ = 0;
+    uint32_t local_id_ = 1;
+    uint32_t remote_id_ = 0;
+    bool tunnel_open_ = false;
+    bool peer_ready_ = false;
+};
+
+} // namespace usb_adb

@@ -1,0 +1,10 @@
+ps4/build/
+ps4/*.pkg
+ps4/*.gp4
+ps4/eboot.bin
+ps4/sce_sys/param.sfo
+android/.gradle/
+android/build/
+android/app/build/
+*.iml
+.idea/

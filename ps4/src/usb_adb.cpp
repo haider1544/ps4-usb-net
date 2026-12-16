@@ -1,0 +1,324 @@
+#include "usb_adb.hpp"
+#include "adb_key.hpp"
+
+#include <cstdio>
+#include <cstring>
+#include <orbis/libkernel.h>
+
+namespace usb_adb {
+
+// Minimal libusb-compatible structs matching PS4 libSceUsbd.sprx
+struct usbd_device;
+struct usbd_device_handle;
+
+struct usbd_device_descriptor {
+    uint8_t bLength, bDescriptorType;
+    uint16_t bcdUSB;
+    uint8_t bDeviceClass, bDeviceSubClass, bDeviceProtocol, bMaxPacketSize0;
+    uint16_t idVendor, idProduct, bcdDevice;
+    uint8_t iManufacturer, iProduct, iSerialNumber, bNumConfigurations;
+};
+
+struct usbd_endpoint_descriptor {
+    uint8_t bLength, bDescriptorType, bEndpointAddress, bmAttributes;
+    uint16_t wMaxPacketSize;
+    uint8_t bInterval, bRefresh, bSynchAddress;
+    const unsigned char* extra;
+    int extra_length;
+};
+
+struct usbd_interface_descriptor {
+    uint8_t bLength, bDescriptorType, bInterfaceNumber, bAlternateSetting, bNumEndpoints;
+    uint8_t bInterfaceClass, bInterfaceSubClass, bInterfaceProtocol, iInterface;
+    const usbd_endpoint_descriptor* endpoint;
+    const unsigned char* extra;
+    int extra_length;
+};
+
+struct usbd_interface {
+    const usbd_interface_descriptor* altsetting;
+    int num_altsetting;
+};
+
+struct usbd_config_descriptor {
+    uint8_t bLength, bDescriptorType;
+    uint16_t wTotalLength;
+    uint8_t bNumInterfaces, bConfigurationValue, iConfiguration, bmAttributes, MaxPower;
+    const usbd_interface* interface;
+    const unsigned char* extra;
+    int extra_length;
+};
+
+static int32_t (*fn_Init)() = nullptr;
+static int32_t (*fn_Exit)() = nullptr;
+static int32_t (*fn_GetDeviceList)(usbd_device***) = nullptr;
+static int32_t (*fn_FreeDeviceList)(usbd_device**) = nullptr;
+static int32_t (*fn_GetDeviceDescriptor)(usbd_device*, usbd_device_descriptor*) = nullptr;
+static int32_t (*fn_GetActiveConfigDescriptor)(usbd_device*, usbd_config_descriptor**) = nullptr;
+static int32_t (*fn_FreeConfigDescriptor)(usbd_config_descriptor*) = nullptr;
+static int32_t (*fn_Open)(usbd_device*, usbd_device_handle**) = nullptr;
+static void (*fn_Close)(usbd_device_handle*) = nullptr;
+static int32_t (*fn_ClaimInterface)(usbd_device_handle*, int32_t) = nullptr;
+static int32_t (*fn_ReleaseInterface)(usbd_device_handle*, int32_t) = nullptr;
+static int32_t (*fn_BulkTransfer)(usbd_device_handle*, uint8_t, uint8_t*, int32_t, int32_t*, uint32_t) = nullptr;
+
+// ADB protocol constants
+static constexpr uint32_t A_CNXN = 0x4e584e43u;
+static constexpr uint32_t A_AUTH = 0x48545541u;
+static constexpr uint32_t A_OPEN = 0x4e45504fu;
+static constexpr uint32_t A_OKAY = 0x59414b4fu;
+static constexpr uint32_t A_CLSE = 0x45534c43u;
+static constexpr uint32_t A_WRTE = 0x45545257u;
+
+struct __attribute__((packed)) AdbMsg {
+    uint32_t command, arg0, arg1, data_length, data_check, magic;
+};
+
+static uint32_t calc_sum(const void* data, uint32_t len) {
+    const auto* p = static_cast<const uint8_t*>(data);
+    uint32_t s = 0;
+    for (uint32_t i = 0; i < len; ++i) s += p[i];
+    return s;
+}
+
+static int ge_n(const uint32_t a[64], const uint32_t n[64]) {
+    for (int i = 63; i >= 0; --i) if (a[i] != n[i]) return a[i] > n[i];
+    return 1;
+}
+
+static void sub_n(uint32_t a[64], const uint32_t n[64]) {
+    uint64_t b = 0;
+    for (int i = 0; i < 64; ++i) {
+        uint64_t d = static_cast<uint64_t>(a[i]) - n[i] - b;
+        a[i] = static_cast<uint32_t>(d);
+        b = (d >> 63) & 1u;
+    }
+}
+
+static void mont_mul(uint32_t out[64], const uint32_t a[64], const uint32_t b[64]) {
+    uint32_t t[66] = {0};
+    for (int i = 0; i < 64; ++i) {
+        uint64_t c = 0;
+        for (int j = 0; j < 64; ++j) {
+            uint64_t p = static_cast<uint64_t>(a[i]) * b[j] + t[j] + c;
+            t[j] = static_cast<uint32_t>(p); c = p >> 32;
+        }
+        uint64_t s = static_cast<uint64_t>(t[64]) + c;
+        t[64] = static_cast<uint32_t>(s); t[65] = static_cast<uint32_t>(s >> 32);
+        uint32_t m = t[0] * ADB_N0INV; c = 0;
+        for (int j = 0; j < 64; ++j) {
+            uint64_t p = static_cast<uint64_t>(m) * ADB_N[j] + t[j] + c;
+            if (j > 0) t[j - 1] = static_cast<uint32_t>(p);
+            c = p >> 32;
+        }
+        s = static_cast<uint64_t>(t[64]) + c;
+        t[63] = static_cast<uint32_t>(s);
+        t[64] = static_cast<uint32_t>(t[65] + (s >> 32));
+        t[65] = 0;
+    }
+    std::memcpy(out, t, 64 * sizeof(uint32_t));
+    if (t[64] != 0 || ge_n(out, ADB_N)) sub_n(out, ADB_N);
+}
+
+static void rsa_sign_sha1(uint8_t sig_out[256], const uint8_t token[20]) {
+    static const uint8_t di[15] = {0x30,0x21,0x30,0x09,0x06,0x05,0x2b,0x0e,0x03,0x02,0x1a,0x05,0x00,0x04,0x14};
+    uint8_t em[256];
+    em[0] = 0x00; em[1] = 0x01;
+    std::memset(em + 2, 0xFF, 256 - 3 - 15 - 20);
+    em[256 - 1 - 15 - 20] = 0x00;
+    std::memcpy(em + 256 - 15 - 20, di, 15);
+    std::memcpy(em + 256 - 20, token, 20);
+
+    uint32_t ml[64], one[64] = {1}, base[64], acc[64], tmp[64];
+    for (int i = 0; i < 64; ++i) {
+        int o = 256 - 4 * (i + 1);
+        ml[i] = (uint32_t(em[o]) << 24) | (uint32_t(em[o+1]) << 16) | (uint32_t(em[o+2]) << 8) | em[o+3];
+    }
+    mont_mul(base, ml, ADB_RR);
+    mont_mul(acc, one, ADB_RR);
+    for (int bit = 2047; bit >= 0; --bit) {
+        mont_mul(tmp, acc, acc); std::memcpy(acc, tmp, sizeof(acc));
+        if ((ADB_D[bit >> 5] >> (bit & 31)) & 1u) {
+            mont_mul(tmp, acc, base); std::memcpy(acc, tmp, sizeof(acc));
+        }
+    }
+    mont_mul(tmp, acc, one);
+    for (int i = 0; i < 64; ++i) {
+        int o = 256 - 4 * (i + 1);
+        sig_out[o] = tmp[i] >> 24; sig_out[o+1] = tmp[i] >> 16; sig_out[o+2] = tmp[i] >> 8; sig_out[o+3] = tmp[i];
+    }
+}
+
+AdbUsb::AdbUsb() = default;
+AdbUsb::~AdbUsb() { disconnect(); if (fn_Exit) fn_Exit(); }
+
+bool AdbUsb::init() {
+    int32_t mod = static_cast<int32_t>(sceKernelLoadStartModule("/system/common/lib/libSceUsbd.sprx", 0, nullptr, 0, nullptr, nullptr));
+    if (mod < 0) mod = static_cast<int32_t>(sceKernelLoadStartModule("libSceUsbd.sprx", 0, nullptr, 0, nullptr, nullptr));
+    if (mod < 0) { std::printf("[usb] libSceUsbd load failed: 0x%x\n", mod); return false; }
+
+    sceKernelDlsym(mod, "sceUsbdInit", reinterpret_cast<void**>(&fn_Init));
+    sceKernelDlsym(mod, "sceUsbdExit", reinterpret_cast<void**>(&fn_Exit));
+    sceKernelDlsym(mod, "sceUsbdGetDeviceList", reinterpret_cast<void**>(&fn_GetDeviceList));
+    sceKernelDlsym(mod, "sceUsbdFreeDeviceList", reinterpret_cast<void**>(&fn_FreeDeviceList));
+    sceKernelDlsym(mod, "sceUsbdGetDeviceDescriptor", reinterpret_cast<void**>(&fn_GetDeviceDescriptor));
+    sceKernelDlsym(mod, "sceUsbdGetActiveConfigDescriptor", reinterpret_cast<void**>(&fn_GetActiveConfigDescriptor));
+    sceKernelDlsym(mod, "sceUsbdFreeConfigDescriptor", reinterpret_cast<void**>(&fn_FreeConfigDescriptor));
+    sceKernelDlsym(mod, "sceUsbdOpen", reinterpret_cast<void**>(&fn_Open));
+    sceKernelDlsym(mod, "sceUsbdClose", reinterpret_cast<void**>(&fn_Close));
+    sceKernelDlsym(mod, "sceUsbdClaimInterface", reinterpret_cast<void**>(&fn_ClaimInterface));
+    sceKernelDlsym(mod, "sceUsbdReleaseInterface", reinterpret_cast<void**>(&fn_ReleaseInterface));
+    sceKernelDlsym(mod, "sceUsbdBulkTransfer", reinterpret_cast<void**>(&fn_BulkTransfer));
+
+    if (!fn_Init || !fn_GetDeviceList || !fn_BulkTransfer) return false;
+    int32_t rc = fn_Init();
+    std::printf("[usb] sceUsbdInit = %d\n", rc);
+    return rc == 0;
+}
+
+void AdbUsb::disconnect() {
+    tunnel_open_ = false;
+    peer_ready_ = false;
+    if (dev_handle_) {
+        auto* h = static_cast<usbd_device_handle*>(dev_handle_);
+        if (iface_num_ >= 0 && fn_ReleaseInterface) fn_ReleaseInterface(h, iface_num_);
+        if (fn_Close) fn_Close(h);
+        dev_handle_ = nullptr;
+    }
+    iface_num_ = -1;
+}
+
+bool AdbUsb::send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void* data, uint32_t len) {
+    AdbMsg msg{cmd, arg0, arg1, len, len ? calc_sum(data, len) : 0, cmd ^ 0xFFFFFFFFu};
+    int32_t xfer = 0;
+    auto* h = static_cast<usbd_device_handle*>(dev_handle_);
+    if (fn_BulkTransfer(h, ep_out_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, 2000) != 0 || xfer != sizeof(msg)) return false;
+    if (len > 0) {
+        if (fn_BulkTransfer(h, ep_out_, const_cast<uint8_t*>(static_cast<const uint8_t*>(data)), static_cast<int32_t>(len), &xfer, 2000) != 0 ||
+            xfer != static_cast<int32_t>(len)) return false;
+    }
+    return true;
+}
+
+bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t* buf, uint32_t* len, uint32_t max_len, int timeout_ms) {
+    AdbMsg msg{};
+    int32_t xfer = 0;
+    auto* h = static_cast<usbd_device_handle*>(dev_handle_);
+    if (fn_BulkTransfer(h, ep_in_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, static_cast<uint32_t>(timeout_ms)) != 0 || xfer != sizeof(msg))
+        return false;
+    if (msg.magic != (msg.command ^ 0xFFFFFFFFu)) return false;
+    if (msg.data_length > max_len) return false;
+    uint32_t got = 0;
+    while (got < msg.data_length) {
+        int32_t chunk = 0;
+        if (fn_BulkTransfer(h, ep_in_, buf + got, static_cast<int32_t>(msg.data_length - got), &chunk, 2000) != 0 || chunk <= 0) return false;
+        got += static_cast<uint32_t>(chunk);
+    }
+    *cmd = msg.command; *arg0 = msg.arg0; *arg1 = msg.arg1; *len = msg.data_length;
+    return true;
+}
+
+bool AdbUsb::connect_device() {
+    disconnect();
+    usbd_device** list = nullptr;
+    int32_t cnt = fn_GetDeviceList(&list);
+    if (cnt <= 0 || !list) return false;
+
+    for (int32_t i = 0; i < cnt && !dev_handle_; ++i) {
+        usbd_config_descriptor* cfg = nullptr;
+        if (fn_GetActiveConfigDescriptor(list[i], &cfg) != 0 || !cfg) continue;
+        for (int a = 0; a < cfg->bNumInterfaces && !dev_handle_; ++a) {
+            const auto& iface = cfg->interface[a];
+            for (int b = 0; b < iface.num_altsetting; ++b) {
+                const auto& desc = iface.altsetting[b];
+                if (desc.bInterfaceClass == 0xFF && desc.bInterfaceSubClass == 0x42 && desc.bInterfaceProtocol == 0x01) {
+                    uint8_t in_ep = 0, out_ep = 0;
+                    for (int e = 0; e < desc.bNumEndpoints; ++e) {
+                        const auto& ep = desc.endpoint[e];
+                        if ((ep.bmAttributes & 0x03) == 0x02) {
+                            if (ep.bEndpointAddress & 0x80) in_ep = ep.bEndpointAddress;
+                            else out_ep = ep.bEndpointAddress;
+                        }
+                    }
+                    usbd_device_handle* h = nullptr;
+                    if (in_ep && out_ep && fn_Open(list[i], &h) == 0 && h) {
+                        if (fn_ClaimInterface(h, desc.bInterfaceNumber) == 0) {
+                            dev_handle_ = h;
+                            iface_num_ = desc.bInterfaceNumber;
+                            ep_in_ = in_ep;
+                            ep_out_ = out_ep;
+                            break;
+                        }
+                        fn_Close(h);
+                    }
+                }
+            }
+        }
+        fn_FreeConfigDescriptor(cfg);
+    }
+    fn_FreeDeviceList(list);
+    if (!dev_handle_) return false;
+
+    const char* banner = "host::";
+    if (!send_packet(A_CNXN, 0x01000000u, 256 * 1024, banner, static_cast<uint32_t>(std::strlen(banner) + 1))) {
+        disconnect(); return false;
+    }
+
+    bool sent_sig = false;
+    uint8_t buf[4096];
+    for (int tries = 0; tries < 20; ++tries) {
+        uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
+        if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), 3000)) continue;
+        if (cmd == A_CNXN) {
+            std::printf("[adb] Connected!\n");
+            return true;
+        }
+        if (cmd == A_AUTH && a0 == 1 && len == 20) {
+            if (!sent_sig) {
+                uint8_t sig[256];
+                rsa_sign_sha1(sig, buf);
+                send_packet(A_AUTH, 2, 0, sig, sizeof(sig));
+                sent_sig = true;
+            } else {
+                send_packet(A_AUTH, 3, 0, ADB_PUB_B64, static_cast<uint32_t>(std::strlen(ADB_PUB_B64) + 1));
+            }
+        }
+    }
+    disconnect();
+    return false;
+}
+
+bool AdbUsb::open_tunnel(const char* service) {
+    if (!dev_handle_) return false;
+    local_id_++;
+    tunnel_open_ = false;
+    peer_ready_ = false;
+    return send_packet(A_OPEN, local_id_, 0, service, static_cast<uint32_t>(std::strlen(service) + 1));
+}
+
+bool AdbUsb::send_tunnel_data(const uint8_t* data, size_t len) {
+    if (!tunnel_open_ || !peer_ready_) return false;
+    return send_packet(A_WRTE, local_id_, remote_id_, data, static_cast<uint32_t>(len));
+}
+
+bool AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
+    if (!dev_handle_) return false;
+    uint8_t buf[65536];
+    uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
+    if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), timeout_ms)) return true;
+    if (cmd == A_OKAY && a1 == local_id_) {
+        remote_id_ = a0;
+        tunnel_open_ = true;
+        peer_ready_ = true;
+    } else if (cmd == A_WRTE && a1 == local_id_) {
+        send_packet(A_OKAY, local_id_, remote_id_, nullptr, 0);
+        if (on_data && len > 0) on_data(buf, len, user);
+    } else if (cmd == A_CLSE && a1 == local_id_) {
+        tunnel_open_ = false;
+        peer_ready_ = false;
+        return false;
+    }
+    return true;
+}
+
+} // namespace usb_adb
