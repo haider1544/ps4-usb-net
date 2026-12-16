@@ -1,5 +1,6 @@
 #include "usb_adb.hpp"
 #include "adb_key.hpp"
+#include "status_log.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -154,8 +155,9 @@ AdbUsb::~AdbUsb() { disconnect(); if (fn_Exit) fn_Exit(); }
 
 bool AdbUsb::init() {
     int32_t mod = static_cast<int32_t>(sceKernelLoadStartModule("/system/common/lib/libSceUsbd.sprx", 0, nullptr, 0, nullptr, nullptr));
+    if (mod < 0) mod = static_cast<int32_t>(sceKernelLoadStartModule("/system/priv/lib/libSceUsbd.sprx", 0, nullptr, 0, nullptr, nullptr));
     if (mod < 0) mod = static_cast<int32_t>(sceKernelLoadStartModule("libSceUsbd.sprx", 0, nullptr, 0, nullptr, nullptr));
-    if (mod < 0) { std::printf("[usb] libSceUsbd load failed: 0x%x\n", mod); return false; }
+    if (mod < 0) { app_log::log("[usb] libSceUsbd load failed: 0x%x\n", mod); return false; }
 
     sceKernelDlsym(mod, "sceUsbdInit", reinterpret_cast<void**>(&fn_Init));
     sceKernelDlsym(mod, "sceUsbdExit", reinterpret_cast<void**>(&fn_Exit));
@@ -172,7 +174,7 @@ bool AdbUsb::init() {
 
     if (!fn_Init || !fn_GetDeviceList || !fn_BulkTransfer) return false;
     int32_t rc = fn_Init();
-    std::printf("[usb] sceUsbdInit = %d\n", rc);
+    app_log::log("[usb] sceUsbdInit = %d\n", rc);
     return rc == 0;
 }
 
@@ -222,15 +224,20 @@ bool AdbUsb::connect_device() {
     disconnect();
     usbd_device** list = nullptr;
     int32_t cnt = fn_GetDeviceList(&list);
+    app_log::log("[usb] GetDeviceList cnt=%d", cnt);
     if (cnt <= 0 || !list) return false;
 
     for (int32_t i = 0; i < cnt && !dev_handle_; ++i) {
+        usbd_device_descriptor ddesc{};
+        if (fn_GetDeviceDescriptor && fn_GetDeviceDescriptor(list[i], &ddesc) == 0) app_log::log("[usb] dev[%d] %04x:%04x", i, ddesc.idVendor, ddesc.idProduct);
         usbd_config_descriptor* cfg = nullptr;
-        if (fn_GetActiveConfigDescriptor(list[i], &cfg) != 0 || !cfg) continue;
+        int32_t crc = fn_GetActiveConfigDescriptor(list[i], &cfg);
+        if (crc != 0 || !cfg) { app_log::log("[usb] dev[%d] cfg err=%d", i, crc); continue; }
         for (int a = 0; a < cfg->bNumInterfaces && !dev_handle_; ++a) {
             const auto& iface = cfg->interface[a];
             for (int b = 0; b < iface.num_altsetting; ++b) {
                 const auto& desc = iface.altsetting[b];
+                app_log::log("[usb]  if=%d cls=%02x sub=%02x pro=%02x eps=%d", desc.bInterfaceNumber, desc.bInterfaceClass, desc.bInterfaceSubClass, desc.bInterfaceProtocol, desc.bNumEndpoints);
                 if (desc.bInterfaceClass == 0xFF && desc.bInterfaceSubClass == 0x42 && desc.bInterfaceProtocol == 0x01) {
                     uint8_t in_ep = 0, out_ep = 0;
                     for (int e = 0; e < desc.bNumEndpoints; ++e) {
@@ -241,8 +248,12 @@ bool AdbUsb::connect_device() {
                         }
                     }
                     usbd_device_handle* h = nullptr;
-                    if (in_ep && out_ep && fn_Open(list[i], &h) == 0 && h) {
-                        if (fn_ClaimInterface(h, desc.bInterfaceNumber) == 0) {
+                    int32_t orc = (in_ep && out_ep) ? fn_Open(list[i], &h) : -99;
+                    app_log::log("[usb]  ADB ep_in=%02x ep_out=%02x open=%d", in_ep, out_ep, orc);
+                    if (orc == 0 && h) {
+                        int32_t clrc = fn_ClaimInterface(h, desc.bInterfaceNumber);
+                        app_log::log("[usb]  ClaimInterface=%d", clrc);
+                        if (clrc == 0) {
                             dev_handle_ = h;
                             iface_num_ = desc.bInterfaceNumber;
                             ep_in_ = in_ep;
@@ -260,7 +271,7 @@ bool AdbUsb::connect_device() {
     if (!dev_handle_) return false;
 
     const char* banner = "host::";
-    if (!send_packet(A_CNXN, 0x01000000u, 256 * 1024, banner, static_cast<uint32_t>(std::strlen(banner) + 1))) {
+    if (!send_packet(A_CNXN, 0x01000001u, 256 * 1024, banner, static_cast<uint32_t>(std::strlen(banner) + 1))) {
         disconnect(); return false;
     }
 
@@ -270,7 +281,7 @@ bool AdbUsb::connect_device() {
         uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
         if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), 3000)) continue;
         if (cmd == A_CNXN) {
-            std::printf("[adb] Connected!\n");
+            app_log::log("[adb] Connected!\n");
             return true;
         }
         if (cmd == A_AUTH && a0 == 1 && len == 20) {

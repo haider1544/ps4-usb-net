@@ -1,9 +1,13 @@
 #include "net_relay.hpp"
+#include "status_log.hpp"
 #include "usb_adb.hpp"
 
 #include <arpa/inet.h>
-#include <cstdio>
+#include <cerrno>
 #include <cstring>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <vector>
 
@@ -12,6 +16,48 @@ struct AppCtx {
     std::vector<uint8_t> rx_buf;
     net_relay::Relay* relay;
 };
+
+static int g_http_fd = -1;
+
+static void init_http_status() {
+    g_http_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (g_http_fd < 0) return;
+    int one = 1;
+    ::setsockopt(g_http_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    int fl = ::fcntl(g_http_fd, F_GETFL, 0);
+    if (fl >= 0) ::fcntl(g_http_fd, F_SETFL, fl | O_NONBLOCK);
+    struct sockaddr_in addr {};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons(8899);
+    if (::bind(g_http_fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0 ||
+        ::listen(g_http_fd, 4) != 0) {
+        ::close(g_http_fd);
+        g_http_fd = -1;
+        app_log::log("[http] bind/listen 8899 failed: %d", errno);
+    } else {
+        app_log::log("[http] status page listening on :8899");
+    }
+}
+
+static void poll_http_status() {
+    if (g_http_fd < 0) return;
+    for (int i = 0; i < 4; ++i) {
+        int c = ::accept(g_http_fd, nullptr, nullptr);
+        if (c < 0) break;
+        char req[256];
+        (void)::recv(c, req, sizeof(req), 0);
+        const std::string& body = app_log::buffer();
+        char hdr[256];
+        int hlen = std::snprintf(
+            hdr, sizeof(hdr),
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nRefresh: 2\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+            body.size());
+        if (hlen > 0) (void)::send(c, hdr, static_cast<size_t>(hlen), 0);
+        if (!body.empty()) (void)::send(c, body.data(), body.size(), 0);
+        ::close(c);
+    }
+}
 
 static void on_relay_to_phone(const uint8_t* pkt, size_t len, void* user) {
     auto* ctx = static_cast<AppCtx*>(user);
@@ -37,12 +83,13 @@ static void on_usb_data(const uint8_t* data, size_t len, void* user) {
 
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    std::printf("PS4 USB Net starting...\n");
+    app_log::log("PS4 USB Net starting...");
+    init_http_status();
 
     usb_adb::AdbUsb adb;
     if (!adb.init()) {
-        std::printf("Failed to init libSceUsbd.\n");
-        for (;;) sleep(5);
+        app_log::log("Failed to init libSceUsbd.");
+        for (;;) { poll_http_status(); usleep(100000); }
     }
 
     AppCtx ctx{&adb, {}, nullptr};
@@ -50,21 +97,23 @@ int main() {
     ctx.relay = &relay;
 
     for (;;) {
-        std::printf("Waiting for Android device (USB Debugging ON)...\n");
-        while (!adb.connect_device()) sleep(1);
-
+        app_log::log("Waiting for Android device (USB Debugging ON)...");
+        while (!adb.connect_device()) {
+            for (int k = 0; k < 20; ++k) { poll_http_status(); usleep(100000); }
+        }
         while (true) {
             ctx.rx_buf.clear();
             relay.reset();
-            std::printf("Opening localabstract:ps4usbnet...\n");
+            app_log::log("Opening localabstract:ps4usbnet...");
             adb.open_tunnel("localabstract:ps4usbnet");
             bool ok = true;
             while (ok) {
+                poll_http_status();
                 ok = adb.poll_usb(on_usb_data, &ctx, 10);
                 relay.poll_sockets(5);
             }
-            std::printf("Tunnel closed, retrying...\n");
-            sleep(1);
+            app_log::log("Tunnel closed, retrying...");
+            for (int k = 0; k < 10; ++k) { poll_http_status(); usleep(100000); }
         }
     }
     return 0;
