@@ -3,25 +3,29 @@ package com.ps4usbnet
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
-import android.net.LocalServerSocket
-import android.net.LocalSocket
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import java.io.DataInputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 
 class Ps4VpnService : VpnService() {
     companion object {
         const val ACTION_START = "com.ps4usbnet.START"
         const val ACTION_STOP = "com.ps4usbnet.STOP"
+        const val PORT = 31416
     }
 
     private val running = AtomicBoolean(false)
     private var tunFd: ParcelFileDescriptor? = null
-    private var serverSocket: LocalServerSocket? = null
+    private var serverSocket: ServerSocket? = null
+    @Volatile private var clientSocket: Socket? = null
     private var workerThread: Thread? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -61,9 +65,14 @@ class Ps4VpnService : VpnService() {
 
         workerThread = Thread {
             try {
-                serverSocket = LocalServerSocket("ps4usbnet")
+                serverSocket = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 4)
+                }
                 while (running.get()) {
                     val client = serverSocket?.accept() ?: break
+                    client.tcpNoDelay = true
+                    clientSocket = client
                     handleClient(client)
                 }
             } catch (_: Exception) {
@@ -71,12 +80,12 @@ class Ps4VpnService : VpnService() {
         }.apply { start() }
     }
 
-    private fun handleClient(sock: LocalSocket) {
+    private fun handleClient(sock: Socket) {
         val fd = tunFd?.fileDescriptor ?: return
         val tunIn = FileInputStream(fd)
         val tunOut = FileOutputStream(fd)
-        val sockIn = DataInputStream(sock.inputStream)
-        val sockOut = sock.outputStream
+        val sockIn = DataInputStream(sock.getInputStream())
+        val sockOut = sock.getOutputStream()
 
         val reader = Thread {
             val buf = ByteArray(2048)
@@ -105,12 +114,14 @@ class Ps4VpnService : VpnService() {
         } catch (_: Exception) {
         } finally {
             try { sock.close() } catch (_: Exception) {}
+            clientSocket = null
             reader.interrupt()
         }
     }
 
     private fun stopVpn() {
         running.set(false)
+        try { clientSocket?.close() } catch (_: Exception) {}
         try { serverSocket?.close() } catch (_: Exception) {}
         try { tunFd?.close() } catch (_: Exception) {}
         workerThread?.interrupt()

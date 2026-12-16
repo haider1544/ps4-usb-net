@@ -181,6 +181,7 @@ bool AdbUsb::init() {
 void AdbUsb::disconnect() {
     tunnel_open_ = false;
     peer_ready_ = false;
+    tx_queue_.clear();
     if (dev_handle_) {
         auto* h = static_cast<usbd_device_handle*>(dev_handle_);
         if (iface_num_ >= 0 && fn_ReleaseInterface) fn_ReleaseInterface(h, iface_num_);
@@ -304,12 +305,25 @@ bool AdbUsb::open_tunnel(const char* service) {
     local_id_++;
     tunnel_open_ = false;
     peer_ready_ = false;
+    tx_queue_.clear();
     return send_packet(A_OPEN, local_id_, 0, service, static_cast<uint32_t>(std::strlen(service) + 1));
 }
 
+void AdbUsb::flush_tx() {
+    if (!tunnel_open_ || !peer_ready_ || tx_queue_.empty()) return;
+    const auto& pkt = tx_queue_.front();
+    if (send_packet(A_WRTE, local_id_, remote_id_, pkt.data(), static_cast<uint32_t>(pkt.size()))) {
+        peer_ready_ = false;
+        tx_queue_.pop_front();
+    }
+}
+
 bool AdbUsb::send_tunnel_data(const uint8_t* data, size_t len) {
-    if (!tunnel_open_ || !peer_ready_) return false;
-    return send_packet(A_WRTE, local_id_, remote_id_, data, static_cast<uint32_t>(len));
+    if (!tunnel_open_) return false;
+    if (tx_queue_.size() >= 256) tx_queue_.pop_front();
+    tx_queue_.emplace_back(data, data + len);
+    flush_tx();
+    return true;
 }
 
 bool AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
@@ -318,15 +332,19 @@ bool AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
     uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
     if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), timeout_ms)) return true;
     if (cmd == A_OKAY && a1 == local_id_) {
+        if (!tunnel_open_) app_log::log("[adb] Tunnel OPEN (remote_id=%u)", a0);
         remote_id_ = a0;
         tunnel_open_ = true;
         peer_ready_ = true;
+        flush_tx();
     } else if (cmd == A_WRTE && a1 == local_id_) {
         send_packet(A_OKAY, local_id_, remote_id_, nullptr, 0);
         if (on_data && len > 0) on_data(buf, len, user);
     } else if (cmd == A_CLSE && a1 == local_id_) {
+        app_log::log("[adb] Tunnel CLSE");
         tunnel_open_ = false;
         peer_ready_ = false;
+        tx_queue_.clear();
         return false;
     }
     return true;

@@ -104,8 +104,8 @@ int main() {
         while (true) {
             ctx.rx_buf.clear();
             relay.reset();
-            app_log::log("Opening localabstract:ps4usbnet...");
-            adb.open_tunnel("localabstract:ps4usbnet");
+            app_log::log("Opening tcp:31416...");
+            adb.open_tunnel("tcp:31416");
             bool ok = true;
             while (ok) {
                 poll_http_status();
