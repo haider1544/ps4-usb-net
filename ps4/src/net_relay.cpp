@@ -349,10 +349,20 @@ void Relay::poll_sockets(int timeout_ms, bool allow_tcp_read) {
                     }
                 }
                 if (allow_tcp_read && (rev & (POLLIN | POLLERR | POLLHUP))) {
-                    uint8_t buf[1460];
+                    uint8_t buf[4096];
                     ssize_t n = ::recv(s.fd, buf, sizeof(buf), MSG_DONTWAIT);
-                    if (n > 0) { if (impl_->c_tdata == 0) app_log::log("[tcp] FIRST SERVER DATA %zd B!", n); impl_->c_tdata++; s.last_active = t; impl_->send_tcp_to_phone(s, TCP_PSH | TCP_ACK, buf, static_cast<size_t>(n)); }
-                    else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) { impl_->send_tcp_to_phone(s, TCP_FIN | TCP_ACK, nullptr, 0); s.state = TcpState::CLOSED; }
+                    if (n > 0) {
+                        if (impl_->c_tdata == 0) app_log::log("[tcp] FIRST SERVER DATA %zd B!", n);
+                        impl_->c_tdata++;
+                        s.last_active = t;
+                        size_t off = 0, total = static_cast<size_t>(n);
+                        while (off < total) {
+                            off += impl_->send_tcp_to_phone(s, TCP_PSH | TCP_ACK, buf + off, total - off);
+                        }
+                    } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+                        impl_->send_tcp_to_phone(s, TCP_FIN | TCP_ACK, nullptr, 0);
+                        s.state = TcpState::CLOSED;
+                    }
                 }
             }
         }

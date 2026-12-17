@@ -175,22 +175,24 @@ class Ps4VpnService : VpnService() {
             }
         }.apply { start() }
 
+        val rxBuf = ByteArray(2048)
         try {
             while (running.get()) {
                 val len = sockIn.readUnsignedShort()
-                if (len <= 0 || len > 2048) {
+                if (len <= 0 || len > rxBuf.size) {
                     TunnelStats.log("ERROR bad frame len=$len")
                     break
                 }
-                val pkt = ByteArray(len)
-                sockIn.readFully(pkt)
-                tunOut.write(pkt)
+                sockIn.readFully(rxBuf, 0, len)
+                tunOut.write(rxBuf, 0, len)
                 TunnelStats.rxBytes.addAndGet(len.toLong())
                 TunnelStats.rxPkts.incrementAndGet()
             }
         } catch (e: Exception) {
             if (running.get()) TunnelStats.log("RX end: ${e.message}")
         } finally {
+            try { sockIn.close() } catch (_: Exception) {}
+            try { sockOut.close() } catch (_: Exception) {}
             try { sock.close() } catch (_: Exception) {}
             clientSocket = null
             reader.interrupt()

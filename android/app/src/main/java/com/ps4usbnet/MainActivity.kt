@@ -17,6 +17,7 @@ import java.net.HttpURLConnection
 import java.io.File
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.URL
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,7 +57,7 @@ class MainActivity : AppCompatActivity() {
             rxText.text = "${fmtBytes(TunnelStats.rxBytes.get())} (${TunnelStats.rxPkts.get()} pkts)"
             txText.text = "${fmtBytes(TunnelStats.txBytes.get())} (${TunnelStats.txPkts.get()} pkts)"
             val logs = TunnelStats.getLogs()
-            if (logs.length != lastLogLen) {
+            if (logs.length != lastLogLen || logText.text.toString() != (if (logs.isEmpty()) "Ready." else logs)) {
                 lastLogLen = logs.length
                 logText.text = if (logs.isEmpty()) "Ready." else logs
                 logScroll.post { logScroll.fullScroll(ScrollView.FOCUS_DOWN) }
@@ -88,10 +89,13 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Logs copied", Toast.LENGTH_SHORT).show()
         }
         val ipInput = findViewById<EditText>(R.id.ps4IpInput)
-        findViewById<Button>(R.id.updatePs4Btn).setOnClickListener {
+        val updBtn = findViewById<Button>(R.id.updatePs4Btn)
+        updBtn.setOnClickListener {
             val ip = ipInput.text.toString().trim()
             if (ip.isEmpty()) return@setOnClickListener
+            updBtn.isEnabled = false
             Thread {
+                var srv: ServerSocket? = null
                 try {
                     val pkgFile = File(cacheDir, "PS4USBNet.pkg")
                     TunnelStats.log("Downloading latest PS4USBNet.pkg...")
@@ -106,13 +110,16 @@ class MainActivity : AppCompatActivity() {
                         ds.connect(InetAddress.getByName(ip), 12800)
                         ds.localAddress.hostAddress ?: "127.0.0.1"
                     }
-                    val srv = ServerSocket(18899)
-                    srv.reuseAddress = true
+                    srv = ServerSocket().apply {
+                        reuseAddress = true
+                        bind(InetSocketAddress(18899))
+                        soTimeout = 60000
+                    }
+                    val activeSrv = srv
                     Thread {
                         try {
-                            srv.soTimeout = 60000
-                            while (true) {
-                                val c = srv.accept()
+                            while (!activeSrv.isClosed) {
+                                val c = activeSrv.accept()
                                 Thread {
                                     try {
                                         val r = c.getInputStream().bufferedReader()
@@ -129,7 +136,7 @@ class MainActivity : AppCompatActivity() {
                                     } catch (_: Exception) {} finally { try { c.close() } catch (_: Exception) {} }
                                 }.start()
                             }
-                        } catch (_: Exception) {} finally { try { srv.close() } catch (_: Exception) {} }
+                        } catch (_: Exception) {} finally { try { activeSrv.close() } catch (_: Exception) {} }
                     }.start()
 
                     val localUrl = "http://$phoneIp:18899/PS4USBNet.pkg"
@@ -147,6 +154,9 @@ class MainActivity : AppCompatActivity() {
                     TunnelStats.log("RPI HTTP $code: $resp")
                 } catch (e: Exception) {
                     TunnelStats.log("Update error: ${e.message}")
+                } finally {
+                    try { srv?.close() } catch (_: Exception) {}
+                    runOnUiThread { updBtn.isEnabled = true }
                 }
             }.start()
         }

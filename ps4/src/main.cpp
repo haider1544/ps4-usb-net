@@ -99,13 +99,18 @@ static void on_relay_to_phone(const uint8_t* pkt, size_t len, void* user) {
 
 static void on_usb_data(const uint8_t* data, size_t len, void* user) {
     auto* ctx = static_cast<AppCtx*>(user);
+    if (!ctx || !data || len == 0) return;
     ctx->rx_buf.insert(ctx->rx_buf.end(), data, data + len);
     while (ctx->rx_buf.size() >= 2) {
         uint16_t pkt_len = (static_cast<uint16_t>(ctx->rx_buf[0]) << 8) | ctx->rx_buf[1];
-        if (pkt_len == 0 || pkt_len > 2048) { ctx->rx_buf.clear(); break; }
+        if (pkt_len == 0 || pkt_len > 2048) {
+            app_log::log("[usb] drop bad frame len=%u", static_cast<unsigned>(pkt_len));
+            ctx->rx_buf.erase(ctx->rx_buf.begin(), ctx->rx_buf.begin() + 1);
+            continue;
+        }
         if (ctx->rx_buf.size() < 2u + pkt_len) break;
         ctx->rx_bytes += pkt_len;
-        ctx->relay->handle_phone_packet(ctx->rx_buf.data() + 2, pkt_len);
+        if (ctx->relay) ctx->relay->handle_phone_packet(ctx->rx_buf.data() + 2, pkt_len);
         ctx->rx_buf.erase(ctx->rx_buf.begin(), ctx->rx_buf.begin() + 2 + pkt_len);
     }
 }

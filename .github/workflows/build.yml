@@ -41,7 +41,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp ps4/*.pkg ps4/PS4USBNet.pkg
+          PKG_FILE=$(ls -t ps4/*.pkg 2>/dev/null | head -n 1)
+          test -n "$PKG_FILE" && cp "$PKG_FILE" ps4/PS4USBNet.pkg
           echo "${{ github.run_number }}" > ps4/version.txt
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "Latest Build" --notes "Auto-published PS4 USB Net PKG"
           gh release upload latest ps4/PS4USBNet.pkg ps4/version.txt --clobber

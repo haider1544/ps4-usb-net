@@ -221,6 +221,10 @@ bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t*
         if (fn_BulkTransfer(h, ep_in_, buf + got, static_cast<int32_t>(msg.data_length - got), &chunk, 2000) != 0 || chunk <= 0) return false;
         got += static_cast<uint32_t>(chunk);
     }
+    if (msg.data_length > 0 && calc_sum(buf, msg.data_length) != msg.data_check) {
+        app_log::log("[adb] bad checksum cmd=%08x len=%u", msg.command, msg.data_length);
+        return false;
+    }
     *cmd = msg.command; *arg0 = msg.arg0; *arg1 = msg.arg1; *len = msg.data_length;
     return true;
 }
@@ -339,13 +343,13 @@ bool AdbUsb::send_tunnel_data(const uint8_t* data, size_t len) {
 
 int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
     if (!dev_handle_) return -1;
-    uint8_t buf[65536];
+    static uint8_t buf[65536];
     uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
     bool got = recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), timeout_ms);
     if (tunnel_open_ && !peer_ready_ && !tx_queue_.empty()) {
         struct timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t now = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
-        if (now - last_wrte_ms_ >= 100) { retries_++; peer_ready_ = true; flush_tx(); }
+        if (now - last_wrte_ms_ >= 250) { retries_++; peer_ready_ = true; flush_tx(); }
     }
     if (!got) return 0;
     if (cmd == A_OKAY && a1 == local_id_) {
