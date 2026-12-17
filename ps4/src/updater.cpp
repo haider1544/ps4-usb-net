@@ -60,6 +60,7 @@ bool init() {
     int32_t mSsl = load_mod("libSceSsl.sprx");
     int32_t mHttp = load_mod("libSceHttp.sprx");
     int32_t mInst = load_mod("libSceAppInstUtil.sprx");
+    if (mInst < 0) mInst = static_cast<int32_t>(sceKernelLoadStartModule("/system/priv/lib/libSceAppInstUtil.sprx", 0, nullptr, 0, nullptr, nullptr));
     int32_t mUser = load_mod("libSceUserService.sprx");
     int32_t mPad = load_mod("libScePad.sprx");
 
@@ -177,7 +178,7 @@ bool download_and_install(int target_build) {
     int n = http_get_to_file("https://github.com/haider1544/ps4-usb-net/releases/download/latest/PS4USBNet.pkg", out, nullptr, 0);
     if (n <= 0) { app_log::log("[upd] Download failed (%d)", n); return false; }
     app_log::log("[upd] Saved %d KB to %s", n / 1024, out);
-    if (!fn_AppInstPkg) { app_log::log("[upd] Install manually from Package Installer"); return false; }
+    if (!fn_AppInstPkg) { app_log::log("[upd] AppInstPkg missing; install from Package Installer"); return false; }
     int32_t rc = fn_AppInstPkg(out, nullptr);
     app_log::log("[upd] Install rc=0x%x", rc);
     return rc == 0;

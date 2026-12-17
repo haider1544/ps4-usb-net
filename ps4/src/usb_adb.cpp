@@ -337,7 +337,6 @@ void AdbUsb::flush_tx() {
 bool AdbUsb::send_tunnel_data(const uint8_t* data, size_t len) {
     if (!tunnel_open_) return false;
     tx_queue_.emplace_back(data, data + len);
-    flush_tx();
     return true;
 }
 
@@ -364,6 +363,7 @@ int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
         wrte_rx_++;
         send_packet(A_OKAY, local_id_, remote_id_, nullptr, 0);
         if (on_data && len > 0) on_data(buf, len, user);
+        flush_tx();
         return 1;
     } else if (cmd == A_CLSE && a1 == local_id_) {
         app_log::log("[adb] Tunnel CLSE");

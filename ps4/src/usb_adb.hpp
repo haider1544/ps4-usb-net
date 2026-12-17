@@ -17,6 +17,7 @@ public:
     bool connect_device();
     bool open_tunnel(const char* service = "tcp:31416");
     bool send_tunnel_data(const uint8_t* data, size_t len);
+    void flush_tx();
     int poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms);
     void disconnect();
     bool is_tunnel_open() const { return tunnel_open_; }
@@ -33,7 +34,6 @@ public:
 private:
     bool send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void* data, uint32_t len);
     bool recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t* buf, uint32_t* len, uint32_t max_len, int timeout_ms);
-    void flush_tx();
 
     void* dev_handle_ = nullptr;
     int iface_num_ = -1;

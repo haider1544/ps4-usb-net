@@ -74,7 +74,7 @@ static void poll_http_status() {
         char req[256];
         (void)::recv(c, req, sizeof(req), MSG_DONTWAIT);
         std::string body = app_log::buffer();
-        if (g_ctx_ptr) { uint32_t utx=0,urx=0,syn=0,est=0,rst=0,td=0; if (g_ctx_ptr->relay) g_ctx_ptr->relay->get_stats(utx,urx,syn,est,rst,td); char sb[220]; std::snprintf(sb, sizeof(sb), "\n--- LIVE v27 ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d okay=%u wtx=%u wrx=%u rtry=%u loop_ms=%llu loops=%llu rrc=%d\nutx=%u urx=%u syn=%u est=%u rst=%u tdata=%u\n", (unsigned long long)g_ctx_ptr->rx_bytes, (unsigned long long)g_ctx_ptr->tx_bytes, g_ctx_ptr->adb->is_tunnel_open()?1:0, g_ctx_ptr->adb->tx_queue_len(), g_ctx_ptr->adb->is_peer_ready()?1:0, g_ctx_ptr->adb->okay_rx(), g_ctx_ptr->adb->wrte_tx(), g_ctx_ptr->adb->wrte_rx(), g_ctx_ptr->adb->retries(), (unsigned long long)g_loop_ms, (unsigned long long)g_loops, g_ctx_ptr->adb->last_rrc(), utx, urx, syn, est, rst, td); body += sb; }
+        if (g_ctx_ptr) { uint32_t utx=0,urx=0,syn=0,est=0,rst=0,td=0; if (g_ctx_ptr->relay) g_ctx_ptr->relay->get_stats(utx,urx,syn,est,rst,td); char sb[220]; std::snprintf(sb, sizeof(sb), "\n--- LIVE v28 ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d okay=%u wtx=%u wrx=%u rtry=%u loop_ms=%llu loops=%llu rrc=%d\nutx=%u urx=%u syn=%u est=%u rst=%u tdata=%u\n", (unsigned long long)g_ctx_ptr->rx_bytes, (unsigned long long)g_ctx_ptr->tx_bytes, g_ctx_ptr->adb->is_tunnel_open()?1:0, g_ctx_ptr->adb->tx_queue_len(), g_ctx_ptr->adb->is_peer_ready()?1:0, g_ctx_ptr->adb->okay_rx(), g_ctx_ptr->adb->wrte_tx(), g_ctx_ptr->adb->wrte_rx(), g_ctx_ptr->adb->retries(), (unsigned long long)g_loop_ms, (unsigned long long)g_loops, g_ctx_ptr->adb->last_rrc(), utx, urx, syn, est, rst, td); body += sb; }
         char hdr[256];
         int hlen = std::snprintf(
             hdr, sizeof(hdr),
@@ -180,7 +180,7 @@ int main() {
                 int pr = adb.poll_usb(on_usb_data, &ctx, 5);
                 g_loop_ms = now_ms() - t0;
                 if (pr < 0) { ok = false; }
-                if (ok) relay.poll_sockets(2, !adb.tx_busy());
+                if (ok) { relay.poll_sockets(2, !adb.tx_busy()); adb.flush_tx(); }
             }
             app_log::log("Tunnel closed, retrying...");
             for (int k = 0; k < 10; ++k) {
