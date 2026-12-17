@@ -19,6 +19,10 @@ static int32_t (*fn_CreateTmpl)(int32_t, const char*, int32_t, int32_t) = nullpt
 static int32_t (*fn_SetSslCb)(int32_t, OrbisHttpsCallback, void*) = nullptr;
 static int32_t (*fn_SetAutoRedir)(int32_t, int32_t) = nullptr;
 static int32_t (*fn_SetHdrMax)(int32_t, uint32_t) = nullptr;
+static int32_t (*fn_SetConnTO)(int32_t, uint32_t) = nullptr;
+static int32_t (*fn_SetRecvTO)(int32_t, uint32_t) = nullptr;
+static int32_t (*fn_SetSendTO)(int32_t, uint32_t) = nullptr;
+static int32_t (*fn_SetResTO)(int32_t, uint32_t) = nullptr;
 static int32_t (*fn_CreateConn)(int32_t, const char*, bool) = nullptr;
 static int32_t (*fn_CreateReq)(int32_t, int32_t, const char*, uint64_t) = nullptr;
 static int32_t (*fn_SendReq)(int32_t, const void*, size_t) = nullptr;
@@ -87,6 +91,10 @@ bool init() {
     sceKernelDlsym(mHttp, "sceHttpsSetSslCallback", (void**)&fn_SetSslCb);
     sceKernelDlsym(mHttp, "sceHttpSetAutoRedirect", (void**)&fn_SetAutoRedir);
     sceKernelDlsym(mHttp, "sceHttpSetResponseHeaderMaxSize", (void**)&fn_SetHdrMax);
+    sceKernelDlsym(mHttp, "sceHttpSetConnectTimeOut", (void**)&fn_SetConnTO);
+    sceKernelDlsym(mHttp, "sceHttpSetRecvTimeOut", (void**)&fn_SetRecvTO);
+    sceKernelDlsym(mHttp, "sceHttpSetSendTimeOut", (void**)&fn_SetSendTO);
+    sceKernelDlsym(mHttp, "sceHttpSetResolveTimeOut", (void**)&fn_SetResTO);
     sceKernelDlsym(mHttp, "sceHttpCreateConnectionWithURL", (void**)&fn_CreateConn);
     sceKernelDlsym(mHttp, "sceHttpCreateRequestWithURL", (void**)&fn_CreateReq);
     sceKernelDlsym(mHttp, "sceHttpSendRequest", (void**)&fn_SendReq);
@@ -112,6 +120,10 @@ static int http_get_to_file(const char* url, const char* path, char* mem_buf, si
     if (fn_SetSslCb) fn_SetSslCb(tmpl, ssl_skip_cb, nullptr);
     if (fn_SetAutoRedir) fn_SetAutoRedir(tmpl, 1);
     if (fn_SetHdrMax) fn_SetHdrMax(tmpl, 65536);
+    if (fn_SetResTO) fn_SetResTO(tmpl, 8000000);
+    if (fn_SetConnTO) fn_SetConnTO(tmpl, 8000000);
+    if (fn_SetSendTO) fn_SetSendTO(tmpl, 8000000);
+    if (fn_SetRecvTO) fn_SetRecvTO(tmpl, 8000000);
     int32_t conn = fn_CreateConn(tmpl, url, true);
     if (conn < 0) app_log::log("[upd] conn err=0x%x", conn);
     int32_t req = (conn >= 0) ? fn_CreateReq(conn, ORBIS_METHOD_GET, url, 0) : -1;
