@@ -153,6 +153,7 @@ int main() {
     net_relay::Relay relay(on_relay_to_phone, &ctx);
     ctx.relay = &relay;
     g_ctx_ptr = &ctx;
+    adb.set_idle([]{ poll_http_status(); maybe_redraw("CONNECTING ADB", g_ctx_ptr); });
 
     for (;;) {
         app_log::log("Waiting for Android device (USB Debugging ON)...");

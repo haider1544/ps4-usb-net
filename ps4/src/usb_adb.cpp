@@ -283,6 +283,7 @@ bool AdbUsb::connect_device() {
     bool sent_sig = false;
     uint8_t buf[4096];
     for (int tries = 0; tries < 20; ++tries) {
+        if (idle_) idle_();
         uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
         if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), 3000)) continue;
         if (cmd == A_CNXN) {

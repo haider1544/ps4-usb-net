@@ -20,6 +20,7 @@ public:
     void flush_tx();
     int poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms);
     void disconnect();
+    void set_idle(void (*f)()) { idle_ = f; }
     bool is_tunnel_open() const { return tunnel_open_; }
     bool tx_busy() const { return tx_queue_.size() >= 64; }
     size_t tx_queue_len() const { return tx_queue_.size(); }
@@ -35,6 +36,7 @@ private:
     bool send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void* data, uint32_t len);
     bool recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t* buf, uint32_t* len, uint32_t max_len, int timeout_ms);
 
+    void (*idle_)() = nullptr;
     void* dev_handle_ = nullptr;
     int iface_num_ = -1;
     uint8_t ep_in_ = 0;
