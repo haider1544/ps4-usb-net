@@ -47,7 +47,6 @@ uint16_t transport_checksum(uint32_t saddr_be, uint32_t daddr_be, uint8_t proto,
 static void set_nonblock(int fd) {
     int f = fcntl(fd, F_GETFL, 0);
     if (f >= 0) fcntl(fd, F_SETFL, f | O_NONBLOCK);
-    int nb = 1; (void)ioctl(fd, FIONBIO, &nb);
 }
 
 static uint64_t now_sec() {
