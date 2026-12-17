@@ -1,3 +1,4 @@
+#include "status_log.hpp"
 #include "net_relay.hpp"
 
 #include <arpa/inet.h>
@@ -81,6 +82,7 @@ struct Relay::Impl {
     std::vector<TcpSession> tcp_sessions;
     uint16_t next_ip_id = 1;
     uint32_t c_utx=0, c_urx=0, c_syn=0, c_est=0, c_rst=0, c_tdata=0;
+    int c_err=0, c_so=0; short c_rev=0;
 
     void send_udp_to_phone(const UdpSession& s, const uint8_t* payload, size_t len) {
         if (len > 1472) len = 1472;
@@ -219,12 +221,15 @@ struct Relay::Impl {
             dst.sin_addr.s_addr = ip->daddr;
             dst.sin_port = tcp->dest;
             int rc = ::connect(fd, reinterpret_cast<struct sockaddr*>(&dst), sizeof(dst));
+            if (rc != 0 && errno != EINPROGRESS) { c_err = errno; app_log::log("[tcp] conn err=%d", errno); }
             TcpSession ns{ip->saddr, ip->daddr, tcp->source, tcp->dest, fd, TcpState::SYN_SENT,
                           0x10000000u + static_cast<uint32_t>(t * 1024), seq + 1, 1, t, {}, false};
             if (rc == 0) {
+                c_est++;
                 ns.state = TcpState::ESTABLISHED;
                 send_tcp_to_phone(ns, TCP_SYN | TCP_ACK, nullptr, 0);
             } else if (errno != EINPROGRESS) {
+                c_rst++;
                 send_tcp_to_phone(ns, TCP_RST | TCP_ACK, nullptr, 0);
                 ::close(fd);
                 return;
@@ -295,7 +300,7 @@ void Relay::poll_sockets(int timeout_ms, bool allow_tcp_read) {
     for (const auto& s : impl_->tcp_sessions) {
         short ev = 0;
         if (s.state == TcpState::SYN_SENT) {
-            ev = POLLOUT;
+            ev = POLLOUT | POLLWRNORM;
         } else if (s.state == TcpState::ESTABLISHED) {
             if (allow_tcp_read) ev |= POLLIN;
             if (!s.tx_to_remote.empty()) ev |= POLLOUT;
@@ -317,11 +322,11 @@ void Relay::poll_sockets(int timeout_ms, bool allow_tcp_read) {
         for (size_t i = 0; i < n_tcp; ++i) {
             auto& s = impl_->tcp_sessions[i];
             short rev = fds[n_udp + i].revents;
-            if (s.state == TcpState::SYN_SENT && (rev & (POLLOUT | POLLERR | POLLHUP))) {
+            if (s.state == TcpState::SYN_SENT && rev) { impl_->c_rev = rev;
                 int err = 0; socklen_t elen = sizeof(err);
-                ::getsockopt(s.fd, SOL_SOCKET, SO_ERROR, &err, &elen);
+                ::getsockopt(s.fd, SOL_SOCKET, SO_ERROR, &err, &elen); impl_->c_so = err;
                 if (err == 0) { impl_->c_est++; s.state = TcpState::ESTABLISHED; s.last_active = t; impl_->send_tcp_to_phone(s, TCP_SYN | TCP_ACK, nullptr, 0); }
-                else { impl_->c_rst++; impl_->send_tcp_to_phone(s, TCP_RST | TCP_ACK, nullptr, 0); s.state = TcpState::CLOSED; }
+                else { impl_->c_rst++; app_log::log("[tcp] so_err=%d rev=%x", err, (int)rev); impl_->send_tcp_to_phone(s, TCP_RST | TCP_ACK, nullptr, 0); s.state = TcpState::CLOSED; }
             } else if (s.state == TcpState::ESTABLISHED) {
                 if ((rev & POLLOUT) && !s.tx_to_remote.empty()) {
                     s.last_active = t;
