@@ -28,6 +28,7 @@ public:
     uint32_t wrte_rx() const { return wrte_rx_; }
     uint32_t retries() const { return retries_; }
     uint32_t last_cmd() const { return last_cmd_; }
+    int32_t last_rrc() const { return last_rrc_; }
 
 private:
     bool send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void* data, uint32_t len);
@@ -44,6 +45,7 @@ private:
     bool peer_ready_ = false;
     uint64_t last_wrte_ms_ = 0;
     uint32_t okay_rx_ = 0, wrte_tx_ = 0, wrte_rx_ = 0, retries_ = 0, last_cmd_ = 0;
+    int32_t last_rrc_ = 0;
     std::deque<std::vector<uint8_t>> tx_queue_;
 };
 
