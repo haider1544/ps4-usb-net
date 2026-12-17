@@ -22,6 +22,7 @@ struct AppCtx {
 };
 
 static int g_http_fd = -1;
+static AppCtx* g_ctx_ptr = nullptr;
 static tv_ui::Screen g_screen;
 static uint32_t g_last_seq = 0;
 static uint64_t g_last_draw_ms = 0;
@@ -69,7 +70,8 @@ static void poll_http_status() {
         if (c < 0) break;
         char req[256];
         (void)::recv(c, req, sizeof(req), 0);
-        const std::string& body = app_log::buffer();
+        std::string body = app_log::buffer();
+        if (g_ctx_ptr) { char sb[128]; std::snprintf(sb, sizeof(sb), "\n--- LIVE v14 ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d\n", (unsigned long long)g_ctx_ptr->rx_bytes, (unsigned long long)g_ctx_ptr->tx_bytes, g_ctx_ptr->adb->is_tunnel_open()?1:0, g_ctx_ptr->adb->tx_queue_len(), g_ctx_ptr->adb->is_peer_ready()?1:0); body += sb; }
         char hdr[256];
         int hlen = std::snprintf(
             hdr, sizeof(hdr),
@@ -122,6 +124,7 @@ int main() {
     AppCtx ctx{&adb, {}, nullptr, 0, 0};
     net_relay::Relay relay(on_relay_to_phone, &ctx);
     ctx.relay = &relay;
+    g_ctx_ptr = &ctx;
 
     for (;;) {
         app_log::log("Waiting for Android device (USB Debugging ON)...");
@@ -141,7 +144,7 @@ int main() {
             while (ok) {
                 poll_http_status();
                 if (now_ms() - last_stat >= 4000 && (ctx.rx_bytes != lrx || ctx.tx_bytes != ltx)) { last_stat = now_ms(); lrx = ctx.rx_bytes; ltx = ctx.tx_bytes; app_log::log("[stat] rx=%llu tx=%llu q=%zu ready=%d", (unsigned long long)lrx, (unsigned long long)ltx, adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); }
-                maybe_redraw(adb.is_tunnel_open() ? "TUNNEL OPEN" : "ADB CONNECTED", &ctx);
+                char st[64]; std::snprintf(st, sizeof(st), "%s Q:%zu R:%d", adb.is_tunnel_open() ? "OPEN" : "ADB", adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); maybe_redraw(st, &ctx);
                 for (int i = 0; i < 16; ++i) {
                     int pr = adb.poll_usb(on_usb_data, &ctx, i == 0 ? 10 : 2);
                     if (pr < 0) { ok = false; break; }

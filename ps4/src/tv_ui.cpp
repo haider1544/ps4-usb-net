@@ -113,13 +113,13 @@ void Screen::render(const char* status, uint64_t rx_bytes, uint64_t tx_bytes, co
     fill_rect(fb, 0, 0, W, H, 0xFF0E131Au);
     fill_rect(fb, 0, 0, W, 96, 0xFF16202Cu);
     fill_rect(fb, 0, 96, W, 3, 0xFF2B6CB0u);
-    draw_text(fb, 32, 18, "PS4 USB NET  (GoldHEN Reverse Tether)", 0xFFFFFFFFu, 2);
+    draw_text(fb, 430, 18, "PS4 USB NET v14", 0xFF00E5FFu, 2);
 
     char hdr[160];
-    std::snprintf(hdr, sizeof(hdr), "STATUS: %-22s   RX: %llu KB   TX: %llu KB",
+    std::snprintf(hdr, sizeof(hdr), "%-16s RX:%lluKB TX:%lluKB",
                   status, static_cast<unsigned long long>(rx_bytes / 1024), static_cast<unsigned long long>(tx_bytes / 1024));
     uint32_t st_col = (std::strstr(status, "OPEN") != nullptr) ? 0xFF48BB78u : 0xFFF6AD55u;
-    draw_text(fb, 32, 54, hdr, st_col, 2);
+    draw_text(fb, 430, 54, hdr, st_col, 2);
 
     std::vector<std::string> lines;
     size_t pos = 0;
