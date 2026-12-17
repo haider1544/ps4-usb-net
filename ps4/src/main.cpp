@@ -116,7 +116,7 @@ int main() {
     if (!adb.init()) {
         app_log::log("Failed to init libSceUsbd.");
         for (;;) { poll_http_status();
-                if (now_ms() - last_stat >= 4000 && (ctx.rx_bytes != lrx || ctx.tx_bytes != ltx)) { last_stat = now_ms(); lrx = ctx.rx_bytes; ltx = ctx.tx_bytes; app_log::log("[stat] rx=%llu tx=%llu q=%zu ready=%d", (unsigned long long)lrx, (unsigned long long)ltx, adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); } maybe_redraw("USB INIT ERROR", nullptr); usleep(100000); }
+                maybe_redraw("USB INIT ERROR", nullptr); usleep(100000); }
     }
 
     AppCtx ctx{&adb, {}, nullptr, 0, 0};
@@ -128,7 +128,6 @@ int main() {
         while (!adb.connect_device()) {
             for (int k = 0; k < 20; ++k) {
                 poll_http_status();
-                if (now_ms() - last_stat >= 4000 && (ctx.rx_bytes != lrx || ctx.tx_bytes != ltx)) { last_stat = now_ms(); lrx = ctx.rx_bytes; ltx = ctx.tx_bytes; app_log::log("[stat] rx=%llu tx=%llu q=%zu ready=%d", (unsigned long long)lrx, (unsigned long long)ltx, adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); }
                 maybe_redraw("WAITING FOR USB", &ctx);
                 usleep(100000);
             }
@@ -153,7 +152,6 @@ int main() {
             app_log::log("Tunnel closed, retrying...");
             for (int k = 0; k < 10; ++k) {
                 poll_http_status();
-                if (now_ms() - last_stat >= 4000 && (ctx.rx_bytes != lrx || ctx.tx_bytes != ltx)) { last_stat = now_ms(); lrx = ctx.rx_bytes; ltx = ctx.tx_bytes; app_log::log("[stat] rx=%llu tx=%llu q=%zu ready=%d", (unsigned long long)lrx, (unsigned long long)ltx, adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); }
                 maybe_redraw("RETRYING TUNNEL", &ctx);
                 usleep(100000);
             }
