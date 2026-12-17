@@ -314,12 +314,18 @@ bool AdbUsb::open_tunnel(const char* service) {
 
 void AdbUsb::flush_tx() {
     if (!tunnel_open_ || !peer_ready_ || tx_queue_.empty()) return;
-    const auto& pkt = tx_queue_.front();
-    if (send_packet(A_WRTE, local_id_, remote_id_, pkt.data(), static_cast<uint32_t>(pkt.size()))) {
+    std::vector<uint8_t> batch;
+    batch.reserve(16384);
+    while (!tx_queue_.empty() && batch.size() + tx_queue_.front().size() <= 16384) {
+        const auto& pkt = tx_queue_.front();
+        batch.insert(batch.end(), pkt.begin(), pkt.end());
+        tx_queue_.pop_front();
+    }
+    if (batch.empty()) { batch = std::move(tx_queue_.front()); tx_queue_.pop_front(); }
+    if (send_packet(A_WRTE, local_id_, remote_id_, batch.data(), static_cast<uint32_t>(batch.size()))) {
         struct timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts); last_wrte_ms_ = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
         peer_ready_ = false;
         wrte_tx_++;
-        tx_queue_.pop_front();
     }
 }
 
