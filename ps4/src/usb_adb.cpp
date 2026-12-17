@@ -326,7 +326,7 @@ void AdbUsb::flush_tx() {
         struct timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts); last_wrte_ms_ = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
         peer_ready_ = false;
         wrte_tx_++;
-    }
+    } else { tx_queue_.push_front(std::move(batch)); app_log::log("[adb] wrte retry queued"); }
 }
 
 bool AdbUsb::send_tunnel_data(const uint8_t* data, size_t len) {
