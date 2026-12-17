@@ -18,6 +18,7 @@ static int32_t (*fn_HttpInit)(int32_t, int32_t, size_t) = nullptr;
 static int32_t (*fn_CreateTmpl)(int32_t, const char*, int32_t, int32_t) = nullptr;
 static int32_t (*fn_SetSslCb)(int32_t, OrbisHttpsCallback, void*) = nullptr;
 static int32_t (*fn_SetAutoRedir)(int32_t, int32_t) = nullptr;
+static int32_t (*fn_SetHdrMax)(int32_t, uint32_t) = nullptr;
 static int32_t (*fn_CreateConn)(int32_t, const char*, bool) = nullptr;
 static int32_t (*fn_CreateReq)(int32_t, int32_t, const char*, uint64_t) = nullptr;
 static int32_t (*fn_SendReq)(int32_t, const void*, size_t) = nullptr;
@@ -85,6 +86,7 @@ bool init() {
     sceKernelDlsym(mHttp, "sceHttpCreateTemplate", (void**)&fn_CreateTmpl);
     sceKernelDlsym(mHttp, "sceHttpsSetSslCallback", (void**)&fn_SetSslCb);
     sceKernelDlsym(mHttp, "sceHttpSetAutoRedirect", (void**)&fn_SetAutoRedir);
+    sceKernelDlsym(mHttp, "sceHttpSetResponseHeaderMaxSize", (void**)&fn_SetHdrMax);
     sceKernelDlsym(mHttp, "sceHttpCreateConnectionWithURL", (void**)&fn_CreateConn);
     sceKernelDlsym(mHttp, "sceHttpCreateRequestWithURL", (void**)&fn_CreateReq);
     sceKernelDlsym(mHttp, "sceHttpSendRequest", (void**)&fn_SendReq);
@@ -98,7 +100,7 @@ bool init() {
     g_net_pool = fn_NetPoolCreate("updater_net", 64 * 1024, 0);
     g_ssl_ctx = fn_SslInit(256 * 1024);
     if (g_net_pool < 0 || g_ssl_ctx < 0) { app_log::log("[upd] init fail pool=%d ssl=%d", g_net_pool, g_ssl_ctx); return false; }
-    g_http_ctx = fn_HttpInit(g_net_pool, g_ssl_ctx, 64 * 1024);
+    g_http_ctx = fn_HttpInit(g_net_pool, g_ssl_ctx, 256 * 1024);
     g_ready = (g_http_ctx >= 0);
     return g_ready;
 }
@@ -109,6 +111,7 @@ static int http_get_to_file(const char* url, const char* path, char* mem_buf, si
     if (tmpl < 0) return -2;
     if (fn_SetSslCb) fn_SetSslCb(tmpl, ssl_skip_cb, nullptr);
     if (fn_SetAutoRedir) fn_SetAutoRedir(tmpl, 1);
+    if (fn_SetHdrMax) fn_SetHdrMax(tmpl, 65536);
     int32_t conn = fn_CreateConn(tmpl, url, true);
     if (conn < 0) app_log::log("[upd] conn err=0x%x", conn);
     int32_t req = (conn >= 0) ? fn_CreateReq(conn, ORBIS_METHOD_GET, url, 0) : -1;
