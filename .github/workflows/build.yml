@@ -6,6 +6,9 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-ps4:
     runs-on: ubuntu-24.04
@@ -34,6 +37,13 @@ jobs:
         with:
           name: ps4-usb-net-pkg
           path: ps4/*.pkg
+      - name: Publish latest PKG release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp ps4/*.pkg ps4/PS4USBNet.pkg
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Latest Build" --notes "Auto-published PS4 USB Net PKG"
+          gh release upload latest ps4/PS4USBNet.pkg --clobber
 
   build-android:
     runs-on: ubuntu-24.04
