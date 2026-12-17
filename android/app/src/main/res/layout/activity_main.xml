@@ -90,6 +90,35 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
+        android:layout_marginBottom="10dp">
+        <EditText
+            android:id="@+id/ps4IpInput"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="192.168.0.101"
+            android:hint="PS4 IP"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#64748B"
+            android:background="#111C33"
+            android:padding="10dp"
+            android:layout_marginEnd="8dp"
+            android:singleLine="true" />
+        <Button
+            android:id="@+id/updatePs4Btn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="UPDATE PS4"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:background="#2563EB"
+            android:paddingHorizontal="14dp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
         android:gravity="center_vertical"
         android:layout_marginBottom="6dp">
 

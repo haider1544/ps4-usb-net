@@ -11,7 +11,10 @@ import android.os.Looper
 import android.widget.Button
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.EditText
 import android.widget.Toast
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import java.util.Locale
@@ -80,6 +83,31 @@ class MainActivity : AppCompatActivity() {
             cm.setPrimaryClip(ClipData.newPlainText("PS4 USB Net Logs", TunnelStats.getLogs()))
             Toast.makeText(this, "Logs copied", Toast.LENGTH_SHORT).show()
         }
+        val ipInput = findViewById<EditText>(R.id.ps4IpInput)
+        findViewById<Button>(R.id.updatePs4Btn).setOnClickListener {
+            val ip = ipInput.text.toString().trim()
+            if (ip.isEmpty()) return@setOnClickListener
+            TunnelStats.log("Sending latest PKG to http://$ip:12800 ...")
+            Thread {
+                try {
+                    val pkgUrl = "https://github.com/haider1544/ps4-usb-net/releases/download/latest/PS4USBNet.pkg"
+                    val conn = URL("http://$ip:12800/api/install").openConnection() as HttpURLConnection
+                    conn.requestMethod = "POST"
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.connectTimeout = 5000
+                    conn.readTimeout = 10000
+                    conn.doOutput = true
+                    val body = """{"type":"direct","packages":["$pkgUrl"]}"""
+                    conn.outputStream.use { it.write(body.toByteArray()) }
+                    val code = conn.responseCode
+                    val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText() ?: ""
+                    TunnelStats.log("GoldHEN HTTP $code: $resp")
+                } catch (e: Exception) {
+                    TunnelStats.log("Update error: ${e.message}")
+                }
+            }.start()
+        }
+
         findViewById<Button>(R.id.clearBtn).setOnClickListener {
             TunnelStats.clearLogs()
             lastLogLen = -1
