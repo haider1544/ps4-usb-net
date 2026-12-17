@@ -195,10 +195,12 @@ bool AdbUsb::send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void*
     AdbMsg msg{cmd, arg0, arg1, len, len ? calc_sum(data, len) : 0, cmd ^ 0xFFFFFFFFu};
     int32_t xfer = 0;
     auto* h = static_cast<usbd_device_handle*>(dev_handle_);
-    if (fn_BulkTransfer(h, ep_out_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, 2000) != 0 || xfer != sizeof(msg)) return false;
+    int32_t rc = fn_BulkTransfer(h, ep_out_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, 2000);
+    if (rc != 0 || xfer != sizeof(msg)) { app_log::log("[adb] tx hdr err rc=%d x=%d", rc, xfer); return false; }
     if (len > 0) {
-        if (fn_BulkTransfer(h, ep_out_, const_cast<uint8_t*>(static_cast<const uint8_t*>(data)), static_cast<int32_t>(len), &xfer, 2000) != 0 ||
-            xfer != static_cast<int32_t>(len)) return false;
+        rc = fn_BulkTransfer(h, ep_out_, const_cast<uint8_t*>(static_cast<const uint8_t*>(data)), static_cast<int32_t>(len), &xfer, 2000);
+        if (rc != 0 || xfer != static_cast<int32_t>(len)) { app_log::log("[adb] tx pay err rc=%d x=%d/%u", rc, xfer, len); return false; }
+        if ((len % 512u) == 0) { int32_t z = 0; (void)fn_BulkTransfer(h, ep_out_, nullptr, 0, &z, 500); }
     }
     return true;
 }
@@ -312,10 +314,10 @@ bool AdbUsb::open_tunnel(const char* service) {
 void AdbUsb::flush_tx() {
     if (!tunnel_open_ || !peer_ready_ || tx_queue_.empty()) return;
     std::vector<uint8_t> batch;
-    batch.reserve(32768);
+    batch.reserve(16384);
     size_t count = 0;
     for (const auto& pkt : tx_queue_) {
-        if (!batch.empty() && batch.size() + pkt.size() > 32768) break;
+        if (!batch.empty() && batch.size() + pkt.size() > 16384) break;
         batch.insert(batch.end(), pkt.begin(), pkt.end());
         ++count;
     }

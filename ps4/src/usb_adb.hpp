@@ -21,6 +21,8 @@ public:
     void disconnect();
     bool is_tunnel_open() const { return tunnel_open_; }
     bool tx_busy() const { return tx_queue_.size() >= 64; }
+    size_t tx_queue_len() const { return tx_queue_.size(); }
+    bool is_peer_ready() const { return peer_ready_; }
 
 private:
     bool send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void* data, uint32_t len);
