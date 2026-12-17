@@ -200,7 +200,7 @@ bool AdbUsb::send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void*
     if (len > 0) {
         rc = fn_BulkTransfer(h, ep_out_, const_cast<uint8_t*>(static_cast<const uint8_t*>(data)), static_cast<int32_t>(len), &xfer, 2000);
         if (rc != 0 || xfer != static_cast<int32_t>(len)) { app_log::log("[adb] tx pay err rc=%d x=%d/%u", rc, xfer, len); return false; }
-        if ((len % 512u) == 0) { int32_t z = 0; (void)fn_BulkTransfer(h, ep_out_, nullptr, 0, &z, 500); }
+        
     }
     return true;
 }
@@ -313,17 +313,10 @@ bool AdbUsb::open_tunnel(const char* service) {
 
 void AdbUsb::flush_tx() {
     if (!tunnel_open_ || !peer_ready_ || tx_queue_.empty()) return;
-    std::vector<uint8_t> batch;
-    batch.reserve(16384);
-    size_t count = 0;
-    for (const auto& pkt : tx_queue_) {
-        if (!batch.empty() && batch.size() + pkt.size() > 16384) break;
-        batch.insert(batch.end(), pkt.begin(), pkt.end());
-        ++count;
-    }
-    if (send_packet(A_WRTE, local_id_, remote_id_, batch.data(), static_cast<uint32_t>(batch.size()))) {
+    const auto& pkt = tx_queue_.front();
+    if (send_packet(A_WRTE, local_id_, remote_id_, pkt.data(), static_cast<uint32_t>(pkt.size()))) {
         peer_ready_ = false;
-        for (size_t i = 0; i < count; ++i) tx_queue_.pop_front();
+        tx_queue_.pop_front();
     }
 }
 
