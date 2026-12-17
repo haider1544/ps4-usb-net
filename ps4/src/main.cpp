@@ -23,6 +23,7 @@ struct AppCtx {
 
 static int g_http_fd = -1;
 static AppCtx* g_ctx_ptr = nullptr;
+static uint64_t g_loop_ms = 0;
 static tv_ui::Screen g_screen;
 static uint32_t g_last_seq = 0;
 static uint64_t g_last_draw_ms = 0;
@@ -35,7 +36,7 @@ static uint64_t now_ms() {
 
 static void maybe_redraw(const char* status, const AppCtx* ctx) {
     uint64_t t = now_ms();
-    if (app_log::seq() != g_last_seq || (t - g_last_draw_ms >= 1000)) {
+    if (app_log::seq() != g_last_seq || (t - g_last_draw_ms >= 2000)) {
         g_last_seq = app_log::seq();
         g_last_draw_ms = t;
         g_screen.render(status, ctx ? ctx->rx_bytes : 0, ctx ? ctx->tx_bytes : 0, app_log::buffer());
@@ -71,7 +72,7 @@ static void poll_http_status() {
         char req[256];
         (void)::recv(c, req, sizeof(req), 0);
         std::string body = app_log::buffer();
-        if (g_ctx_ptr) { char sb[128]; std::snprintf(sb, sizeof(sb), "\n--- LIVE v14 ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d\n", (unsigned long long)g_ctx_ptr->rx_bytes, (unsigned long long)g_ctx_ptr->tx_bytes, g_ctx_ptr->adb->is_tunnel_open()?1:0, g_ctx_ptr->adb->tx_queue_len(), g_ctx_ptr->adb->is_peer_ready()?1:0); body += sb; }
+        if (g_ctx_ptr) { char sb[128]; std::snprintf(sb, sizeof(sb), "\n--- LIVE v16 ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d loop_ms=%llu\n", (unsigned long long)g_ctx_ptr->rx_bytes, (unsigned long long)g_ctx_ptr->tx_bytes, g_ctx_ptr->adb->is_tunnel_open()?1:0, g_ctx_ptr->adb->tx_queue_len(), g_ctx_ptr->adb->is_peer_ready()?1:0, (unsigned long long)g_loop_ms); body += sb; }
         char hdr[256];
         int hlen = std::snprintf(
             hdr, sizeof(hdr),
@@ -145,11 +146,10 @@ int main() {
                 poll_http_status();
                 if (now_ms() - last_stat >= 4000 && (ctx.rx_bytes != lrx || ctx.tx_bytes != ltx)) { last_stat = now_ms(); lrx = ctx.rx_bytes; ltx = ctx.tx_bytes; app_log::log("[stat] rx=%llu tx=%llu q=%zu ready=%d", (unsigned long long)lrx, (unsigned long long)ltx, adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); }
                 char st[64]; std::snprintf(st, sizeof(st), "%s Q:%zu R:%d", adb.is_tunnel_open() ? "OPEN" : "ADB", adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); maybe_redraw(st, &ctx);
-                for (int i = 0; i < 16; ++i) {
-                    int pr = adb.poll_usb(on_usb_data, &ctx, i == 0 ? 20 : 5);
-                    if (pr < 0) { ok = false; break; }
-                    if (pr == 0) break;
-                }
+                uint64_t t0 = now_ms();
+                int pr = adb.poll_usb(on_usb_data, &ctx, 5);
+                g_loop_ms = now_ms() - t0;
+                if (pr < 0) { ok = false; }
                 if (ok) relay.poll_sockets(2, !adb.tx_busy());
             }
             app_log::log("Tunnel closed, retrying...");
