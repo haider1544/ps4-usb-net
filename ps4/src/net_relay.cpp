@@ -80,6 +80,7 @@ struct Relay::Impl {
     std::vector<UdpSession> udp_sessions;
     std::vector<TcpSession> tcp_sessions;
     uint16_t next_ip_id = 1;
+    uint32_t c_utx=0, c_urx=0, c_syn=0, c_est=0, c_rst=0, c_tdata=0;
 
     void send_udp_to_phone(const UdpSession& s, const uint8_t* payload, size_t len) {
         if (len > 1472) len = 1472;
@@ -178,6 +179,7 @@ struct Relay::Impl {
         dst.sin_family = AF_INET;
         dst.sin_addr.s_addr = sess->remote_ip;
         dst.sin_port = sess->remote_port;
+        c_utx++;
         ::sendto(sess->fd, l4 + sizeof(UdpHeader), udp_len - sizeof(UdpHeader), 0,
                  reinterpret_cast<struct sockaddr*>(&dst), sizeof(dst));
     }
@@ -205,6 +207,7 @@ struct Relay::Impl {
             return;
         }
         if (tcp->flags & TCP_SYN) {
+            c_syn++;
             if (idx >= 0) { ::close(tcp_sessions[idx].fd); tcp_sessions.erase(tcp_sessions.begin() + idx); }
             int fd = ::socket(AF_INET, SOCK_STREAM, 0);
             if (fd < 0) return;
@@ -308,7 +311,7 @@ void Relay::poll_sockets(int timeout_ms, bool allow_tcp_read) {
                 uint8_t buf[1472];
                 struct sockaddr_in from {}; socklen_t flen = sizeof(from);
                 ssize_t n = ::recvfrom(impl_->udp_sessions[i].fd, buf, sizeof(buf), 0, reinterpret_cast<struct sockaddr*>(&from), &flen);
-                if (n > 0) { impl_->udp_sessions[i].last_active = t; impl_->send_udp_to_phone(impl_->udp_sessions[i], buf, static_cast<size_t>(n)); }
+                if (n > 0) { impl_->c_urx++; impl_->udp_sessions[i].last_active = t; impl_->send_udp_to_phone(impl_->udp_sessions[i], buf, static_cast<size_t>(n)); }
             }
         }
         for (size_t i = 0; i < n_tcp; ++i) {
@@ -317,8 +320,8 @@ void Relay::poll_sockets(int timeout_ms, bool allow_tcp_read) {
             if (s.state == TcpState::SYN_SENT && (rev & (POLLOUT | POLLERR | POLLHUP))) {
                 int err = 0; socklen_t elen = sizeof(err);
                 ::getsockopt(s.fd, SOL_SOCKET, SO_ERROR, &err, &elen);
-                if (err == 0) { s.state = TcpState::ESTABLISHED; s.last_active = t; impl_->send_tcp_to_phone(s, TCP_SYN | TCP_ACK, nullptr, 0); }
-                else { impl_->send_tcp_to_phone(s, TCP_RST | TCP_ACK, nullptr, 0); s.state = TcpState::CLOSED; }
+                if (err == 0) { impl_->c_est++; s.state = TcpState::ESTABLISHED; s.last_active = t; impl_->send_tcp_to_phone(s, TCP_SYN | TCP_ACK, nullptr, 0); }
+                else { impl_->c_rst++; impl_->send_tcp_to_phone(s, TCP_RST | TCP_ACK, nullptr, 0); s.state = TcpState::CLOSED; }
             } else if (s.state == TcpState::ESTABLISHED) {
                 if ((rev & POLLOUT) && !s.tx_to_remote.empty()) {
                     s.last_active = t;
@@ -336,7 +339,7 @@ void Relay::poll_sockets(int timeout_ms, bool allow_tcp_read) {
                 if (allow_tcp_read && (rev & (POLLIN | POLLERR | POLLHUP))) {
                     uint8_t buf[1460];
                     ssize_t n = ::recv(s.fd, buf, sizeof(buf), 0);
-                    if (n > 0) { s.last_active = t; impl_->send_tcp_to_phone(s, TCP_PSH | TCP_ACK, buf, static_cast<size_t>(n)); }
+                    if (n > 0) { impl_->c_tdata++; s.last_active = t; impl_->send_tcp_to_phone(s, TCP_PSH | TCP_ACK, buf, static_cast<size_t>(n)); }
                     else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) { impl_->send_tcp_to_phone(s, TCP_FIN | TCP_ACK, nullptr, 0); s.state = TcpState::CLOSED; }
                 }
             }
@@ -350,6 +353,10 @@ void Relay::poll_sockets(int timeout_ms, bool allow_tcp_read) {
             ::close(impl_->tcp_sessions[i].fd); impl_->tcp_sessions.erase(impl_->tcp_sessions.begin() + i);
         }
     }
+}
+
+void Relay::get_stats(uint32_t& utx, uint32_t& urx, uint32_t& syn, uint32_t& est, uint32_t& rst, uint32_t& tdata) const {
+    utx = impl_->c_utx; urx = impl_->c_urx; syn = impl_->c_syn; est = impl_->c_est; rst = impl_->c_rst; tdata = impl_->c_tdata;
 }
 
 } // namespace net_relay

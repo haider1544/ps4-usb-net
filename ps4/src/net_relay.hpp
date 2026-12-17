@@ -55,6 +55,7 @@ public:
     ~Relay();
     void handle_phone_packet(const uint8_t* pkt, size_t len);
     void poll_sockets(int timeout_ms, bool allow_tcp_read = true);
+    void get_stats(uint32_t& utx, uint32_t& urx, uint32_t& syn, uint32_t& est, uint32_t& rst, uint32_t& tdata) const;
     void reset();
 private:
     struct Impl;
