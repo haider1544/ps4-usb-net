@@ -1,3 +1,4 @@
+#include <sys/ioctl.h>
 #include "status_log.hpp"
 #include "net_relay.hpp"
 
@@ -46,6 +47,7 @@ uint16_t transport_checksum(uint32_t saddr_be, uint32_t daddr_be, uint8_t proto,
 static void set_nonblock(int fd) {
     int f = fcntl(fd, F_GETFL, 0);
     if (f >= 0) fcntl(fd, F_SETFL, f | O_NONBLOCK);
+    int nb = 1; (void)ioctl(fd, FIONBIO, &nb);
 }
 
 static uint64_t now_sec() {
@@ -81,7 +83,7 @@ struct Relay::Impl {
     std::vector<UdpSession> udp_sessions;
     std::vector<TcpSession> tcp_sessions;
     uint16_t next_ip_id = 1;
-    uint32_t c_utx=0, c_urx=0, c_syn=0, c_est=0, c_rst=0, c_tdata=0;
+    uint32_t c_utx=0, c_urx=0, c_syn=0, c_est=0, c_rst=0, c_tdata=0, c_tpay=0, c_tbad=0;
     int c_err=0, c_so=0; short c_rev=0;
 
     void send_udp_to_phone(const UdpSession& s, const uint8_t* payload, size_t len) {
@@ -226,6 +228,7 @@ struct Relay::Impl {
                           0x10000000u + static_cast<uint32_t>(t * 1024), seq + 1, 1, t, {}, false};
             if (rc == 0) {
                 c_est++;
+                app_log::log("[tcp] sync est");
                 ns.state = TcpState::ESTABLISHED;
                 send_tcp_to_phone(ns, TCP_SYN | TCP_ACK, nullptr, 0);
             } else if (errno != EINPROGRESS) {
@@ -241,6 +244,8 @@ struct Relay::Impl {
         auto& s = tcp_sessions[idx];
         s.last_active = t;
         if (payload_len > 0 && s.state == TcpState::ESTABLISHED) {
+            if (c_tpay == 0) app_log::log("[tcp] first payload len=%zu", payload_len);
+            c_tpay++;
             if (seq == s.phone_seq) {
                 s.tx_to_remote.insert(s.tx_to_remote.end(), payload, payload + payload_len);
                 s.phone_seq += static_cast<uint32_t>(payload_len);
@@ -251,6 +256,7 @@ struct Relay::Impl {
                     return;
                 }
             }
+            else { if (c_tbad == 0) app_log::log("[tcp] seq mismatch %u != %u", seq, s.phone_seq); c_tbad++; }
             send_tcp_to_phone(s, TCP_ACK, nullptr, 0);
         }
         if (tcp->flags & TCP_FIN) {
@@ -344,7 +350,7 @@ void Relay::poll_sockets(int timeout_ms, bool allow_tcp_read) {
                 if (allow_tcp_read && (rev & (POLLIN | POLLERR | POLLHUP))) {
                     uint8_t buf[1460];
                     ssize_t n = ::recv(s.fd, buf, sizeof(buf), 0);
-                    if (n > 0) { impl_->c_tdata++; s.last_active = t; impl_->send_tcp_to_phone(s, TCP_PSH | TCP_ACK, buf, static_cast<size_t>(n)); }
+                    if (n > 0) { if (impl_->c_tdata == 0) app_log::log("[tcp] FIRST SERVER DATA %zd B!", n); impl_->c_tdata++; s.last_active = t; impl_->send_tcp_to_phone(s, TCP_PSH | TCP_ACK, buf, static_cast<size_t>(n)); }
                     else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) { impl_->send_tcp_to_phone(s, TCP_FIN | TCP_ACK, nullptr, 0); s.state = TcpState::CLOSED; }
                 }
             }
