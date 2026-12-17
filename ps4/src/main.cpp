@@ -146,7 +146,7 @@ int main() {
                 if (now_ms() - last_stat >= 4000 && (ctx.rx_bytes != lrx || ctx.tx_bytes != ltx)) { last_stat = now_ms(); lrx = ctx.rx_bytes; ltx = ctx.tx_bytes; app_log::log("[stat] rx=%llu tx=%llu q=%zu ready=%d", (unsigned long long)lrx, (unsigned long long)ltx, adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); }
                 char st[64]; std::snprintf(st, sizeof(st), "%s Q:%zu R:%d", adb.is_tunnel_open() ? "OPEN" : "ADB", adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); maybe_redraw(st, &ctx);
                 for (int i = 0; i < 16; ++i) {
-                    int pr = adb.poll_usb(on_usb_data, &ctx, i == 0 ? 10 : 2);
+                    int pr = adb.poll_usb(on_usb_data, &ctx, i == 0 ? 20 : 5);
                     if (pr < 0) { ok = false; break; }
                     if (pr == 0) break;
                 }

@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <orbis/libkernel.h>
 
 namespace usb_adb {
@@ -211,8 +212,8 @@ bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t*
     auto* h = static_cast<usbd_device_handle*>(dev_handle_);
     if (fn_BulkTransfer(h, ep_in_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, static_cast<uint32_t>(timeout_ms)) != 0 || xfer != sizeof(msg))
         return false;
-    if (msg.magic != (msg.command ^ 0xFFFFFFFFu)) return false;
-    if (msg.data_length > max_len) return false;
+    if (msg.magic != (msg.command ^ 0xFFFFFFFFu)) { app_log::log("[adb] bad magic %08x", msg.command); return false; }
+    if (msg.data_length > max_len) { app_log::log("[adb] too big %u", msg.data_length); return false; }
     uint32_t got = 0;
     while (got < msg.data_length) {
         int32_t chunk = 0;
@@ -274,7 +275,7 @@ bool AdbUsb::connect_device() {
     if (!dev_handle_) return false;
 
     const char* banner = "host::";
-    if (!send_packet(A_CNXN, 0x01000001u, 256 * 1024, banner, static_cast<uint32_t>(std::strlen(banner) + 1))) {
+    if (!send_packet(A_CNXN, 0x01000001u, 64 * 1024, banner, static_cast<uint32_t>(std::strlen(banner) + 1))) {
         disconnect(); return false;
     }
 
@@ -315,6 +316,7 @@ void AdbUsb::flush_tx() {
     if (!tunnel_open_ || !peer_ready_ || tx_queue_.empty()) return;
     const auto& pkt = tx_queue_.front();
     if (send_packet(A_WRTE, local_id_, remote_id_, pkt.data(), static_cast<uint32_t>(pkt.size()))) {
+        struct timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts); last_wrte_ms_ = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
         peer_ready_ = false;
         tx_queue_.pop_front();
     }
@@ -331,7 +333,14 @@ int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
     if (!dev_handle_) return -1;
     uint8_t buf[65536];
     uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
-    if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), timeout_ms)) return 0;
+    if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), timeout_ms)) {
+        if (tunnel_open_ && !peer_ready_ && !tx_queue_.empty()) {
+            struct timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts);
+            uint64_t now = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
+            if (now - last_wrte_ms_ >= 1000) { app_log::log("[adb] OKAY timeout, retry"); peer_ready_ = true; flush_tx(); }
+        }
+        return 0;
+    }
     if (cmd == A_OKAY && a1 == local_id_) {
         if (!tunnel_open_) app_log::log("[adb] Tunnel OPEN (remote_id=%u)", a0);
         remote_id_ = a0;

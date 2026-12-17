@@ -37,6 +37,7 @@ private:
     uint32_t remote_id_ = 0;
     bool tunnel_open_ = false;
     bool peer_ready_ = false;
+    uint64_t last_wrte_ms_ = 0;
     std::deque<std::vector<uint8_t>> tx_queue_;
 };
 
