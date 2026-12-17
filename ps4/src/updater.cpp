@@ -121,10 +121,10 @@ static int http_get_to_file(const char* url, const char* path, char* mem_buf, si
     if (fn_SetSslCb) fn_SetSslCb(tmpl, ssl_skip_cb, nullptr);
     if (fn_SetAutoRedir) fn_SetAutoRedir(tmpl, 1);
     if (fn_SetHdrMax) fn_SetHdrMax(tmpl, 65536);
-    if (fn_SetResTO) fn_SetResTO(tmpl, 8000000);
-    if (fn_SetConnTO) fn_SetConnTO(tmpl, 8000000);
-    if (fn_SetSendTO) fn_SetSendTO(tmpl, 8000000);
-    if (fn_SetRecvTO) fn_SetRecvTO(tmpl, 8000000);
+    if (fn_SetResTO) fn_SetResTO(tmpl, 5000000);
+    if (fn_SetConnTO) fn_SetConnTO(tmpl, 5000000);
+    if (fn_SetSendTO) fn_SetSendTO(tmpl, 5000000);
+    if (fn_SetRecvTO) fn_SetRecvTO(tmpl, 5000000);
     int32_t conn = fn_CreateConn(tmpl, url, true);
     if (conn < 0) app_log::log("[upd] conn err=0x%x", conn);
     int32_t req = (conn >= 0) ? fn_CreateReq(conn, ORBIS_METHOD_GET, url, 0) : -1;
