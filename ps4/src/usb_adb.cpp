@@ -85,7 +85,6 @@ static uint32_t calc_sum(const void* data, uint32_t len) {
 
 static int ge_n(const uint32_t a[64], const uint32_t n[64]) {
     for (int i = 63; i >= 0; --i) if (a[i] != n[i]) return a[i] > n[i];
-    last_cmd_ = cmd;
     return 1;
 }
 
