@@ -113,7 +113,7 @@ void Screen::render(const char* status, uint64_t rx_bytes, uint64_t tx_bytes, co
     fill_rect(fb, 0, 0, W, H, 0xFF0E131Au);
     fill_rect(fb, 0, 0, W, 96, 0xFF16202Cu);
     fill_rect(fb, 0, 96, W, 3, 0xFF2B6CB0u);
-    draw_text(fb, 430, 18, "PS4 USB NET v16", 0xFF00E5FFu, 2);
+    draw_text(fb, 430, 18, "PS4 USB NET v20", 0xFF00E5FFu, 2);
 
     char hdr[160];
     std::snprintf(hdr, sizeof(hdr), "%-16s RX:%lluKB TX:%lluKB",

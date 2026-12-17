@@ -210,8 +210,8 @@ bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t*
     AdbMsg msg{};
     int32_t xfer = 0;
     auto* h = static_cast<usbd_device_handle*>(dev_handle_);
-    if (fn_BulkTransfer(h, ep_in_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, static_cast<uint32_t>(timeout_ms)) != 0 || xfer != sizeof(msg))
-        return false;
+    int32_t rrc = fn_BulkTransfer(h, ep_in_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, static_cast<uint32_t>(timeout_ms));
+    if (rrc != 0 || xfer != sizeof(msg)) { if (rrc != -7 && rrc != -110 && rrc != 0 && xfer > 0) app_log::log("[adb] rx rc=%d x=%d", rrc, xfer); return false; }
     if (msg.magic != (msg.command ^ 0xFFFFFFFFu)) { app_log::log("[adb] bad magic %08x", msg.command); return false; }
     if (msg.data_length > max_len) { app_log::log("[adb] too big %u", msg.data_length); return false; }
     uint32_t got = 0;

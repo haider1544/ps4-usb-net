@@ -73,7 +73,7 @@ static void poll_http_status() {
         char req[256];
         (void)::recv(c, req, sizeof(req), MSG_DONTWAIT);
         std::string body = app_log::buffer();
-        if (g_ctx_ptr) { char sb[128]; std::snprintf(sb, sizeof(sb), "\n--- LIVE v17 ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d okay=%u wtx=%u wrx=%u rtry=%u oth=%08x loop_ms=%llu\n", (unsigned long long)g_ctx_ptr->rx_bytes, (unsigned long long)g_ctx_ptr->tx_bytes, g_ctx_ptr->adb->is_tunnel_open()?1:0, g_ctx_ptr->adb->tx_queue_len(), g_ctx_ptr->adb->is_peer_ready()?1:0, g_ctx_ptr->adb->okay_rx(), g_ctx_ptr->adb->wrte_tx(), g_ctx_ptr->adb->wrte_rx(), g_ctx_ptr->adb->retries(), g_ctx_ptr->adb->last_cmd(), (unsigned long long)g_loop_ms); body += sb; }
+        if (g_ctx_ptr) { char sb[128]; std::snprintf(sb, sizeof(sb), "\n--- LIVE v20 ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d okay=%u wtx=%u wrx=%u rtry=%u oth=%08x loop_ms=%llu\n", (unsigned long long)g_ctx_ptr->rx_bytes, (unsigned long long)g_ctx_ptr->tx_bytes, g_ctx_ptr->adb->is_tunnel_open()?1:0, g_ctx_ptr->adb->tx_queue_len(), g_ctx_ptr->adb->is_peer_ready()?1:0, g_ctx_ptr->adb->okay_rx(), g_ctx_ptr->adb->wrte_tx(), g_ctx_ptr->adb->wrte_rx(), g_ctx_ptr->adb->retries(), g_ctx_ptr->adb->last_cmd(), (unsigned long long)g_loop_ms); body += sb; }
         char hdr[256];
         int hlen = std::snprintf(
             hdr, sizeof(hdr),
