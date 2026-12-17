@@ -14,6 +14,10 @@ import android.widget.TextView
 import android.widget.EditText
 import android.widget.Toast
 import java.net.HttpURLConnection
+import java.io.File
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.URL
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -87,21 +91,60 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.updatePs4Btn).setOnClickListener {
             val ip = ipInput.text.toString().trim()
             if (ip.isEmpty()) return@setOnClickListener
-            TunnelStats.log("Sending latest PKG to http://$ip:12800 ...")
             Thread {
                 try {
-                    val pkgUrl = "https://github.com/haider1544/ps4-usb-net/releases/download/latest/PS4USBNet.pkg"
+                    val pkgFile = File(cacheDir, "PS4USBNet.pkg")
+                    TunnelStats.log("Downloading latest PS4USBNet.pkg...")
+                    val dl = URL("https://github.com/haider1544/ps4-usb-net/releases/download/latest/PS4USBNet.pkg").openConnection() as HttpURLConnection
+                    dl.instanceFollowRedirects = true
+                    dl.connectTimeout = 10000
+                    dl.readTimeout = 30000
+                    dl.inputStream.use { inp -> pkgFile.outputStream().use { out -> inp.copyTo(out) } }
+                    TunnelStats.log("Downloaded ${pkgFile.length() / 1024} KB")
+
+                    val phoneIp = DatagramSocket().use { ds ->
+                        ds.connect(InetAddress.getByName(ip), 12800)
+                        ds.localAddress.hostAddress ?: "127.0.0.1"
+                    }
+                    val srv = ServerSocket(18899)
+                    srv.reuseAddress = true
+                    Thread {
+                        try {
+                            srv.soTimeout = 60000
+                            while (true) {
+                                val c = srv.accept()
+                                Thread {
+                                    try {
+                                        val r = c.getInputStream().bufferedReader()
+                                        val first = r.readLine() ?: ""
+                                        while (true) { val l = r.readLine(); if (l.isNullOrEmpty()) break }
+                                        val hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: ${pkgFile.length()}\r\nConnection: close\r\n\r\n"
+                                        val out = c.getOutputStream()
+                                        out.write(hdr.toByteArray())
+                                        if (!first.startsWith("HEAD")) {
+                                            pkgFile.inputStream().use { it.copyTo(out) }
+                                            TunnelStats.log("Sent PKG to PS4!")
+                                        }
+                                        out.flush()
+                                    } catch (_: Exception) {} finally { try { c.close() } catch (_: Exception) {} }
+                                }.start()
+                            }
+                        } catch (_: Exception) {} finally { try { srv.close() } catch (_: Exception) {} }
+                    }.start()
+
+                    val localUrl = "http://$phoneIp:18899/PS4USBNet.pkg"
+                    TunnelStats.log("Installing via RPI from $localUrl")
                     val conn = URL("http://$ip:12800/api/install").openConnection() as HttpURLConnection
                     conn.requestMethod = "POST"
                     conn.setRequestProperty("Content-Type", "application/json")
                     conn.connectTimeout = 5000
                     conn.readTimeout = 10000
                     conn.doOutput = true
-                    val body = """{"type":"direct","packages":["$pkgUrl"]}"""
+                    val body = """{"type":"direct","packages":["$localUrl"]}"""
                     conn.outputStream.use { it.write(body.toByteArray()) }
                     val code = conn.responseCode
                     val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText() ?: ""
-                    TunnelStats.log("GoldHEN HTTP $code: $resp")
+                    TunnelStats.log("RPI HTTP $code: $resp")
                 } catch (e: Exception) {
                     TunnelStats.log("Update error: ${e.message}")
                 }
