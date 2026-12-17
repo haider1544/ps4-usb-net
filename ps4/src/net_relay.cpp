@@ -47,6 +47,9 @@ uint16_t transport_checksum(uint32_t saddr_be, uint32_t daddr_be, uint8_t proto,
 static void set_nonblock(int fd) {
     int f = fcntl(fd, F_GETFL, 0);
     if (f >= 0) fcntl(fd, F_SETFL, f | O_NONBLOCK);
+    struct timeval tv{0, 200000};
+    (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    (void)::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 }
 
 static uint64_t now_sec() {
@@ -145,7 +148,7 @@ struct Relay::Impl {
 
     bool flush_tcp_remote(TcpSession& s) {
         while (!s.tx_to_remote.empty()) {
-            ssize_t sent = ::send(s.fd, s.tx_to_remote.data(), s.tx_to_remote.size(), 0);
+            ssize_t sent = ::send(s.fd, s.tx_to_remote.data(), s.tx_to_remote.size(), MSG_DONTWAIT);
             if (sent > 0) {
                 s.tx_to_remote.erase(s.tx_to_remote.begin(), s.tx_to_remote.begin() + sent);
             } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -227,7 +230,6 @@ struct Relay::Impl {
                           0x10000000u + static_cast<uint32_t>(t * 1024), seq + 1, 1, t, {}, false};
             if (rc == 0) {
                 c_est++;
-                app_log::log("[tcp] sync est");
                 ns.state = TcpState::ESTABLISHED;
                 send_tcp_to_phone(ns, TCP_SYN | TCP_ACK, nullptr, 0);
             } else if (errno != EINPROGRESS) {
@@ -348,7 +350,7 @@ void Relay::poll_sockets(int timeout_ms, bool allow_tcp_read) {
                 }
                 if (allow_tcp_read && (rev & (POLLIN | POLLERR | POLLHUP))) {
                     uint8_t buf[1460];
-                    ssize_t n = ::recv(s.fd, buf, sizeof(buf), 0);
+                    ssize_t n = ::recv(s.fd, buf, sizeof(buf), MSG_DONTWAIT);
                     if (n > 0) { if (impl_->c_tdata == 0) app_log::log("[tcp] FIRST SERVER DATA %zd B!", n); impl_->c_tdata++; s.last_active = t; impl_->send_tcp_to_phone(s, TCP_PSH | TCP_ACK, buf, static_cast<size_t>(n)); }
                     else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) { impl_->send_tcp_to_phone(s, TCP_FIN | TCP_ACK, nullptr, 0); s.state = TcpState::CLOSED; }
                 }
