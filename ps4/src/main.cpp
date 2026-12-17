@@ -1,10 +1,12 @@
 #include "net_relay.hpp"
 #include "status_log.hpp"
+#include "tv_ui.hpp"
 #include "usb_adb.hpp"
 
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -15,9 +17,29 @@ struct AppCtx {
     usb_adb::AdbUsb* adb;
     std::vector<uint8_t> rx_buf;
     net_relay::Relay* relay;
+    uint64_t rx_bytes = 0;
+    uint64_t tx_bytes = 0;
 };
 
 static int g_http_fd = -1;
+static tv_ui::Screen g_screen;
+static uint32_t g_last_seq = 0;
+static uint64_t g_last_draw_ms = 0;
+
+static uint64_t now_ms() {
+    struct timespec ts {};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<uint64_t>(ts.tv_sec) * 1000u + static_cast<uint64_t>(ts.tv_nsec) / 1000000u;
+}
+
+static void maybe_redraw(const char* status, const AppCtx* ctx) {
+    uint64_t t = now_ms();
+    if (app_log::seq() != g_last_seq || (t - g_last_draw_ms >= 350)) {
+        g_last_seq = app_log::seq();
+        g_last_draw_ms = t;
+        g_screen.render(status, ctx ? ctx->rx_bytes : 0, ctx ? ctx->tx_bytes : 0, app_log::buffer());
+    }
+}
 
 static void init_http_status() {
     g_http_fd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -66,6 +88,7 @@ static void on_relay_to_phone(const uint8_t* pkt, size_t len, void* user) {
     frame[0] = static_cast<uint8_t>((len >> 8) & 0xFF);
     frame[1] = static_cast<uint8_t>(len & 0xFF);
     std::memcpy(frame + 2, pkt, len);
+    ctx->tx_bytes += len;
     ctx->adb->send_tunnel_data(frame, len + 2);
 }
 
@@ -76,6 +99,7 @@ static void on_usb_data(const uint8_t* data, size_t len, void* user) {
         uint16_t pkt_len = (static_cast<uint16_t>(ctx->rx_buf[0]) << 8) | ctx->rx_buf[1];
         if (pkt_len == 0 || pkt_len > 2048) { ctx->rx_buf.clear(); break; }
         if (ctx->rx_buf.size() < 2u + pkt_len) break;
+        ctx->rx_bytes += pkt_len;
         ctx->relay->handle_phone_packet(ctx->rx_buf.data() + 2, pkt_len);
         ctx->rx_buf.erase(ctx->rx_buf.begin(), ctx->rx_buf.begin() + 2 + pkt_len);
     }
@@ -83,23 +107,29 @@ static void on_usb_data(const uint8_t* data, size_t len, void* user) {
 
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    g_screen.init();
     app_log::log("PS4 USB Net starting...");
     init_http_status();
+    maybe_redraw("INITIALIZING", nullptr);
 
     usb_adb::AdbUsb adb;
     if (!adb.init()) {
         app_log::log("Failed to init libSceUsbd.");
-        for (;;) { poll_http_status(); usleep(100000); }
+        for (;;) { poll_http_status(); maybe_redraw("USB INIT ERROR", nullptr); usleep(100000); }
     }
 
-    AppCtx ctx{&adb, {}, nullptr};
+    AppCtx ctx{&adb, {}, nullptr, 0, 0};
     net_relay::Relay relay(on_relay_to_phone, &ctx);
     ctx.relay = &relay;
 
     for (;;) {
         app_log::log("Waiting for Android device (USB Debugging ON)...");
         while (!adb.connect_device()) {
-            for (int k = 0; k < 20; ++k) { poll_http_status(); usleep(100000); }
+            for (int k = 0; k < 20; ++k) {
+                poll_http_status();
+                maybe_redraw("WAITING FOR USB", &ctx);
+                usleep(100000);
+            }
         }
         while (true) {
             ctx.rx_buf.clear();
@@ -109,6 +139,7 @@ int main() {
             bool ok = true;
             while (ok) {
                 poll_http_status();
+                maybe_redraw(adb.is_tunnel_open() ? "TUNNEL OPEN" : "ADB CONNECTED", &ctx);
                 for (int i = 0; i < 16; ++i) {
                     int pr = adb.poll_usb(on_usb_data, &ctx, i == 0 ? 2 : 1);
                     if (pr < 0) { ok = false; break; }
@@ -117,7 +148,11 @@ int main() {
                 if (ok) relay.poll_sockets(2, !adb.tx_busy());
             }
             app_log::log("Tunnel closed, retrying...");
-            for (int k = 0; k < 10; ++k) { poll_http_status(); usleep(100000); }
+            for (int k = 0; k < 10; ++k) {
+                poll_http_status();
+                maybe_redraw("RETRYING TUNNEL", &ctx);
+                usleep(100000);
+            }
         }
     }
     return 0;
