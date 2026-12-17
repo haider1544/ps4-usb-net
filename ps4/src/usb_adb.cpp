@@ -85,6 +85,7 @@ static uint32_t calc_sum(const void* data, uint32_t len) {
 
 static int ge_n(const uint32_t a[64], const uint32_t n[64]) {
     for (int i = 63; i >= 0; --i) if (a[i] != n[i]) return a[i] > n[i];
+    last_cmd_ = cmd;
     return 1;
 }
 
@@ -318,6 +319,7 @@ void AdbUsb::flush_tx() {
     if (send_packet(A_WRTE, local_id_, remote_id_, pkt.data(), static_cast<uint32_t>(pkt.size()))) {
         struct timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts); last_wrte_ms_ = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
         peer_ready_ = false;
+        wrte_tx_++;
         tx_queue_.pop_front();
     }
 }
@@ -333,15 +335,15 @@ int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
     if (!dev_handle_) return -1;
     uint8_t buf[65536];
     uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
-    if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), timeout_ms)) {
-        if (tunnel_open_ && !peer_ready_ && !tx_queue_.empty()) {
-            struct timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts);
-            uint64_t now = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
-            if (now - last_wrte_ms_ >= 1000) { app_log::log("[adb] OKAY timeout, retry"); peer_ready_ = true; flush_tx(); }
-        }
-        return 0;
+    bool got = recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), timeout_ms);
+    if (tunnel_open_ && !peer_ready_ && !tx_queue_.empty()) {
+        struct timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts);
+        uint64_t now = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
+        if (now - last_wrte_ms_ >= 250) { retries_++; peer_ready_ = true; flush_tx(); }
     }
+    if (!got) return 0;
     if (cmd == A_OKAY && a1 == local_id_) {
+        okay_rx_++;
         if (!tunnel_open_) app_log::log("[adb] Tunnel OPEN (remote_id=%u)", a0);
         remote_id_ = a0;
         tunnel_open_ = true;
@@ -349,6 +351,7 @@ int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
         flush_tx();
         return 1;
     } else if (cmd == A_WRTE && a1 == local_id_) {
+        wrte_rx_++;
         send_packet(A_OKAY, local_id_, remote_id_, nullptr, 0);
         if (on_data && len > 0) on_data(buf, len, user);
         return 1;
@@ -359,6 +362,7 @@ int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
         tx_queue_.clear();
         return -1;
     }
+    last_cmd_ = cmd;
     return 1;
 }
 

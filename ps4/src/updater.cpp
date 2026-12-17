@@ -77,7 +77,7 @@ bool init() {
         sceKernelDlsym(mInst, "sceAppInstUtilAppInstallPkg", (void**)&fn_AppInstPkg);
         if (fn_AppInstInit) fn_AppInstInit();
     }
-    if (mNet < 0 || mSsl < 0 || mHttp < 0) return false;
+    if (mNet < 0 || mSsl < 0 || mHttp < 0) { app_log::log("[upd] mod fail %d %d %d", mNet, mSsl, mHttp); return false; }
     sceKernelDlsym(mNet, "sceNetInit", (void**)&fn_NetInit);
     sceKernelDlsym(mNet, "sceNetPoolCreate", (void**)&fn_NetPoolCreate);
     sceKernelDlsym(mSsl, "sceSslInit", (void**)&fn_SslInit);
@@ -97,7 +97,7 @@ bool init() {
     if (fn_NetInit) fn_NetInit();
     g_net_pool = fn_NetPoolCreate("updater_net", 64 * 1024, 0);
     g_ssl_ctx = fn_SslInit(256 * 1024);
-    if (g_net_pool < 0 || g_ssl_ctx < 0) return false;
+    if (g_net_pool < 0 || g_ssl_ctx < 0) { app_log::log("[upd] init fail pool=%d ssl=%d", g_net_pool, g_ssl_ctx); return false; }
     g_http_ctx = fn_HttpInit(g_net_pool, g_ssl_ctx, 64 * 1024);
     g_ready = (g_http_ctx >= 0);
     return g_ready;
