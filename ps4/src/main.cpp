@@ -2,6 +2,7 @@
 #include "status_log.hpp"
 #include "tv_ui.hpp"
 #include "usb_adb.hpp"
+#include "updater.hpp"
 
 #include <arpa/inet.h>
 #include <cerrno>
@@ -111,14 +112,21 @@ static void on_usb_data(const uint8_t* data, size_t len, void* user) {
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_screen.init();
-    app_log::log("PS4 USB Net starting...");
+    app_log::log("PS4 USB Net build #%d starting...", updater::kCurrentBuild);
     init_http_status();
+    int g_avail_build = -1;
+    if (updater::init()) {
+        int lat = updater::check_latest_build();
+        if (lat > updater::kCurrentBuild) { g_avail_build = lat; app_log::log("[UPDATE] Build #%d available! Press [X] to install", lat); }
+        else if (lat > 0) app_log::log("[upd] Up to date (#%d)", updater::kCurrentBuild);
+    }
     maybe_redraw("INITIALIZING", nullptr);
 
     usb_adb::AdbUsb adb;
     if (!adb.init()) {
         app_log::log("Failed to init libSceUsbd.");
         for (;;) { poll_http_status();
+                if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
                 maybe_redraw("USB INIT ERROR", nullptr); usleep(100000); }
     }
 
@@ -132,6 +140,7 @@ int main() {
         while (!adb.connect_device()) {
             for (int k = 0; k < 20; ++k) {
                 poll_http_status();
+                if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
                 maybe_redraw("WAITING FOR USB", &ctx);
                 usleep(100000);
             }
@@ -144,6 +153,7 @@ int main() {
             bool ok = true; uint64_t last_stat = now_ms(), lrx = 0, ltx = 0;
             while (ok) {
                 poll_http_status();
+                if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
                 if (now_ms() - last_stat >= 4000 && (ctx.rx_bytes != lrx || ctx.tx_bytes != ltx)) { last_stat = now_ms(); lrx = ctx.rx_bytes; ltx = ctx.tx_bytes; app_log::log("[stat] rx=%llu tx=%llu q=%zu ready=%d", (unsigned long long)lrx, (unsigned long long)ltx, adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); }
                 char st[64]; std::snprintf(st, sizeof(st), "%s Q:%zu R:%d", adb.is_tunnel_open() ? "OPEN" : "ADB", adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); maybe_redraw(st, &ctx);
                 uint64_t t0 = now_ms();
@@ -155,6 +165,7 @@ int main() {
             app_log::log("Tunnel closed, retrying...");
             for (int k = 0; k < 10; ++k) {
                 poll_http_status();
+                if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
                 maybe_redraw("RETRYING TUNNEL", &ctx);
                 usleep(100000);
             }

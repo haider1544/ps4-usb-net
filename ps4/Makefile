@@ -2,6 +2,7 @@
 
 TITLE       := PS4 USB Net
 VERSION     := 01.00
+BUILD_NUM   ?= 1
 TITLE_ID    := BREW01352
 CONTENT_ID  := IV0000-BREW01352_00-PS4USBNET0000000
 
@@ -12,8 +13,8 @@ LIBS        := -lc -lkernel -lc++ -lSceVideoOut
 CPPFILES    := $(wildcard src/*.cpp)
 OBJS        := $(patsubst src/%.cpp, $(INTDIR)/%.o, $(CPPFILES))
 
-CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -O2 -Wall -D_GNU_SOURCE -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
-CXXFLAGS    := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -O2 -Wall -std=gnu++17 -D_GNU_SOURCE -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include/c++/v1 -isystem $(TOOLCHAIN)/include
+CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -O2 -Wall -D_GNU_SOURCE -DAPP_BUILD_NUM=$(BUILD_NUM) -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
+CXXFLAGS    := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -O2 -Wall -std=gnu++17 -D_GNU_SOURCE -DAPP_BUILD_NUM=$(BUILD_NUM) -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include/c++/v1 -isystem $(TOOLCHAIN)/include
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 
 _mk := $(shell mkdir -p $(INTDIR) sce_sys/about sce_module)
