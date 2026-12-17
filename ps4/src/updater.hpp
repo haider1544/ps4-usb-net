@@ -13,5 +13,6 @@ bool init();
 int check_latest_build();
 bool download_and_install(int target_build);
 bool is_cross_pressed();
+bool is_triangle_pressed();
 
 } // namespace updater

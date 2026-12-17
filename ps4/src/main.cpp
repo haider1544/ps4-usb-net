@@ -115,10 +115,23 @@ int main() {
     app_log::log("PS4 USB Net build #%d starting...", updater::kCurrentBuild);
     init_http_status();
     int g_avail_build = -1;
+    app_log::log("[upd] Checking latest build...");
+    maybe_redraw("CHECKING UPDATE", nullptr);
     if (updater::init()) {
         int lat = updater::check_latest_build();
-        if (lat > updater::kCurrentBuild) { g_avail_build = lat; app_log::log("[UPDATE] Build #%d available! Press [X] to install", lat); }
-        else if (lat > 0) app_log::log("[upd] Up to date (#%d)", updater::kCurrentBuild);
+        if (lat > updater::kCurrentBuild) {
+            g_avail_build = lat;
+            app_log::log("[UPDATE] Build #%d ready! [X]=Install  [TRIANGLE]=Skip", lat);
+            while (g_avail_build > 0) {
+                poll_http_status();
+                maybe_redraw("UPDATE AVAILABLE", nullptr);
+                if (updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
+                if (updater::is_triangle_pressed()) { app_log::log("[upd] Skipped by user"); break; }
+                usleep(100000);
+            }
+        } else if (lat > 0) {
+            app_log::log("[upd] Up to date (#%d)", updater::kCurrentBuild);
+        }
     }
     maybe_redraw("INITIALIZING", nullptr);
 

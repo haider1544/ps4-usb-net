@@ -110,9 +110,13 @@ static int http_get_to_file(const char* url, const char* path, char* mem_buf, si
     if (fn_SetSslCb) fn_SetSslCb(tmpl, ssl_skip_cb, nullptr);
     if (fn_SetAutoRedir) fn_SetAutoRedir(tmpl, 1);
     int32_t conn = fn_CreateConn(tmpl, url, true);
+    if (conn < 0) app_log::log("[upd] conn err=0x%x", conn);
     int32_t req = (conn >= 0) ? fn_CreateReq(conn, ORBIS_METHOD_GET, url, 0) : -1;
+    if (conn >= 0 && req < 0) app_log::log("[upd] req err=0x%x", req);
+    int32_t src = (req >= 0) ? fn_SendReq(req, nullptr, 0) : -1;
+    if (req >= 0 && src != 0) app_log::log("[upd] send err=0x%x", src);
     int total = -1;
-    if (req >= 0 && fn_SendReq(req, nullptr, 0) == 0) {
+    if (req >= 0 && src == 0) {
         int32_t st = 0;
         if (fn_StatusCode) fn_StatusCode(req, &st);
         if (st == 200) {
@@ -146,7 +150,8 @@ static int http_get_to_file(const char* url, const char* path, char* mem_buf, si
 int check_latest_build() {
     char buf[64] = {};
     int n = http_get_to_file("https://github.com/haider1544/ps4-usb-net/releases/download/latest/version.txt", nullptr, buf, sizeof(buf));
-    if (n <= 0) return -1;
+    if (n <= 0) { app_log::log("[upd] check failed n=%d", n); return -1; }
+    app_log::log("[upd] remote=%s", buf);
     return std::atoi(buf);
 }
 
@@ -171,3 +176,10 @@ bool is_cross_pressed() {
 }
 
 } // namespace updater
+
+bool updater::is_triangle_pressed() {
+    if (g_pad < 0 || !fn_PadRead) return false;
+    OrbisPadData d{};
+    if (fn_PadRead(g_pad, &d) != 0) return false;
+    return (d.buttons & ORBIS_PAD_BUTTON_TRIANGLE) != 0;
+}
