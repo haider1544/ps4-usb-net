@@ -114,7 +114,7 @@ struct Relay::Impl {
         send_fn(pkt, sizeof(IpHeader) + sizeof(UdpHeader) + len, user);
     }
 
-    void send_tcp_to_phone(TcpSession& s, uint8_t flags, const uint8_t* payload, size_t len) {
+    size_t send_tcp_to_phone(TcpSession& s, uint8_t flags, const uint8_t* payload, size_t len) {
         if (len > 1460) len = 1460;
         uint8_t pkt[1500];
         auto* ip = reinterpret_cast<IpHeader*>(pkt);
@@ -144,6 +144,7 @@ struct Relay::Impl {
         if (flags & (TCP_SYN | TCP_FIN)) s.my_seq += 1;
         s.my_seq += static_cast<uint32_t>(len);
         send_fn(pkt, sizeof(IpHeader) + sizeof(TcpHeader) + len, user);
+        return len;
     }
 
     bool flush_tcp_remote(TcpSession& s) {
