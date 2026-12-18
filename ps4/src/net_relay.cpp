@@ -137,7 +137,7 @@ struct Relay::Impl {
         tcp->ack_seq = htonl(s.phone_seq);
         tcp->doff_res = (sizeof(TcpHeader) / 4) << 4;
         tcp->flags = flags;
-        tcp->window = htons(32768);
+        tcp->window = htons(65535);
         if (len > 0) std::memcpy(pkt + sizeof(IpHeader) + sizeof(TcpHeader), payload, len);
         tcp->check = transport_checksum(ip->saddr, ip->daddr, 6, tcp, sizeof(TcpHeader) + len);
 
@@ -215,6 +215,7 @@ struct Relay::Impl {
         }
         if (tcp->flags & TCP_SYN) {
             c_syn++;
+            if (idx >= 0 && tcp_sessions[idx].state == TcpState::SYN_SENT) return;
             if (idx >= 0 && tcp_sessions[idx].state == TcpState::ESTABLISHED) { send_tcp_to_phone(tcp_sessions[idx], TCP_SYN | TCP_ACK, nullptr, 0); return; }
             if (idx >= 0) { ::close(tcp_sessions[idx].fd); tcp_sessions.erase(tcp_sessions.begin() + idx); }
             int fd = ::socket(AF_INET, SOCK_STREAM, 0);
