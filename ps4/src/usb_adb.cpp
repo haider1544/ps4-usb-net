@@ -221,10 +221,6 @@ bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t*
         if (fn_BulkTransfer(h, ep_in_, buf + got, static_cast<int32_t>(msg.data_length - got), &chunk, 2000) != 0 || chunk <= 0) return false;
         got += static_cast<uint32_t>(chunk);
     }
-    if (msg.data_length > 0 && calc_sum(buf, msg.data_length) != msg.data_check) {
-        app_log::log("[adb] bad checksum cmd=%08x len=%u", msg.command, msg.data_length);
-        return false;
-    }
     *cmd = msg.command; *arg0 = msg.arg0; *arg1 = msg.arg1; *len = msg.data_length;
     return true;
 }
