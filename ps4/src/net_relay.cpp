@@ -47,7 +47,7 @@ uint16_t transport_checksum(uint32_t saddr_be, uint32_t daddr_be, uint8_t proto,
 static void set_nonblock(int fd) {
     int f = fcntl(fd, F_GETFL, 0);
     if (f >= 0) fcntl(fd, F_SETFL, f | O_NONBLOCK);
-    struct timeval tv{0, 200000};
+    struct timeval tv{0, 100000};
     (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     (void)::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 }

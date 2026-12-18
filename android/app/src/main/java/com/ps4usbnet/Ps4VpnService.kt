@@ -101,6 +101,7 @@ class Ps4VpnService : VpnService() {
                 .addDnsServer("8.8.8.8")
                 .addDnsServer("1.1.1.1")
                 .setMtu(1500)
+                .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setMetered(false) }
                 .addDisallowedApplication(packageName)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -168,7 +169,7 @@ class Ps4VpnService : VpnService() {
                         sockOut.flush()
                     }
                     TunnelStats.txBytes.addAndGet(n.toLong())
-                    TunnelStats.txPkts.incrementAndGet()
+                    if (TunnelStats.txPkts.incrementAndGet() == 1L) TunnelStats.log("First TUN TX: $n B")
                 }
             } catch (e: Exception) {
                 if (running.get()) TunnelStats.log("TX end: ${e.message}")
@@ -186,7 +187,7 @@ class Ps4VpnService : VpnService() {
                 sockIn.readFully(rxBuf, 0, len)
                 tunOut.write(rxBuf, 0, len)
                 TunnelStats.rxBytes.addAndGet(len.toLong())
-                TunnelStats.rxPkts.incrementAndGet()
+                if (TunnelStats.rxPkts.incrementAndGet() == 1L) TunnelStats.log("First TUN RX: $len B")
             }
         } catch (e: Exception) {
             if (running.get()) TunnelStats.log("RX end: ${e.message}")
