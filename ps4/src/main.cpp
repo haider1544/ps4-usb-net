@@ -3,6 +3,7 @@
 #include "tv_ui.hpp"
 #include "usb_adb.hpp"
 #include "updater.hpp"
+#include "socks5.hpp"
 
 #include <arpa/inet.h>
 #include <cerrno>
@@ -27,6 +28,7 @@ static AppCtx* g_ctx_ptr = nullptr;
 static uint64_t g_loop_ms = 0;
 static uint64_t g_loops = 0;
 static tv_ui::Screen g_screen;
+static socks5::Server g_socks5;
 static uint32_t g_last_seq = 0;
 static uint64_t g_last_draw_ms = 0;
 
@@ -120,6 +122,7 @@ int main() {
     g_screen.init();
     app_log::log("PS4 USB Net build #%d starting...", updater::kCurrentBuild);
     init_http_status();
+    g_socks5.start(1080);
     int g_avail_build = -1;
     app_log::log("[upd] Checking latest build...");
     maybe_redraw("CHECKING UPDATE", nullptr);
@@ -164,7 +167,7 @@ int main() {
             for (int k = 0; k < 20; ++k) {
                 poll_http_status();
                 if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
-                maybe_redraw("WAITING FOR USB", &ctx);
+                g_socks5.poll(1); maybe_redraw("WAITING FOR USB", &ctx);
                 usleep(100000);
             }
         }
@@ -184,7 +187,7 @@ int main() {
                 int pr = adb.poll_usb(on_usb_data, &ctx, 50);
                 g_loop_ms = now_ms() - t0;
                 if (pr < 0) { ok = false; }
-                if (ok) { relay.poll_sockets(2, !adb.tx_busy()); adb.flush_tx(); }
+                if (ok) { relay.poll_sockets(2, !adb.tx_busy()); g_socks5.poll(0); adb.flush_tx(); }
             }
             app_log::log("Tunnel closed, retrying...");
             for (int k = 0; k < 10; ++k) {
