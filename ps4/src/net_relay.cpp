@@ -215,6 +215,7 @@ struct Relay::Impl {
         }
         if (tcp->flags & TCP_SYN) {
             c_syn++;
+            if (idx >= 0 && tcp_sessions[idx].state == TcpState::ESTABLISHED) { send_tcp_to_phone(tcp_sessions[idx], TCP_SYN | TCP_ACK, nullptr, 0); return; }
             if (idx >= 0) { ::close(tcp_sessions[idx].fd); tcp_sessions.erase(tcp_sessions.begin() + idx); }
             int fd = ::socket(AF_INET, SOCK_STREAM, 0);
             if (fd < 0) return;

@@ -38,7 +38,7 @@ static uint64_t now_ms() {
 
 static void maybe_redraw(const char* status, const AppCtx* ctx) {
     uint64_t t = now_ms();
-    if (app_log::seq() != g_last_seq || (t - g_last_draw_ms >= 2000)) {
+    if (app_log::seq() != g_last_seq || (t - g_last_draw_ms >= 500)) {
         g_last_seq = app_log::seq();
         g_last_draw_ms = t;
         g_screen.render(status, ctx ? ctx->rx_bytes : 0, ctx ? ctx->tx_bytes : 0, app_log::buffer());
@@ -176,7 +176,7 @@ int main() {
                 poll_http_status();
                 if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
                 if (now_ms() - last_stat >= 4000 && (ctx.rx_bytes != lrx || ctx.tx_bytes != ltx)) { last_stat = now_ms(); lrx = ctx.rx_bytes; ltx = ctx.tx_bytes; app_log::log("[stat] rx=%llu tx=%llu q=%zu ready=%d", (unsigned long long)lrx, (unsigned long long)ltx, adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); }
-                char st[64]; std::snprintf(st, sizeof(st), "%s Q:%zu R:%d", adb.is_tunnel_open() ? "OPEN" : "ADB", adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); maybe_redraw(st, &ctx);
+                uint32_t utx=0,urx=0,syn=0,est=0,rst=0,td=0; relay.get_stats(utx,urx,syn,est,rst,td); char st[96]; std::snprintf(st, sizeof(st), "%s Q:%zu R:%d E:%u D:%u", adb.is_tunnel_open() ? "OPEN" : "ADB", adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0, est, td); maybe_redraw(st, &ctx);
                 uint64_t t0 = now_ms();
                 int pr = adb.poll_usb(on_usb_data, &ctx, 5);
                 g_loop_ms = now_ms() - t0;
