@@ -8,7 +8,7 @@ CONTENT_ID  := IV0000-BREW01352_00-PS4USBNET0000000
 
 TOOLCHAIN   := $(OO_PS4_TOOLCHAIN)
 INTDIR      := build
-LIBS        := -lc -lkernel -lc++ -lSceVideoOut
+LIBS        := -lSceNet -lc -lkernel -lSceNet -lc++ -lSceVideoOut
 
 CPPFILES    := $(wildcard src/*.cpp)
 OBJS        := $(patsubst src/%.cpp, $(INTDIR)/%.o, $(CPPFILES))
