@@ -141,6 +141,7 @@ int main() {
     }
     maybe_redraw("INITIALIZING", nullptr);
 
+    maybe_redraw("1:USB_INIT", nullptr);
     usb_adb::AdbUsb adb;
     if (!adb.init()) {
         app_log::log("Failed to init libSceUsbd.");
@@ -149,6 +150,7 @@ int main() {
                 maybe_redraw("USB INIT ERROR", nullptr); usleep(100000); }
     }
 
+    maybe_redraw("2:INIT_OK", nullptr);
     AppCtx ctx{&adb, {}, nullptr, 0, 0};
     net_relay::Relay relay(on_relay_to_phone, &ctx);
     ctx.relay = &relay;
@@ -157,6 +159,7 @@ int main() {
 
     for (;;) {
         app_log::log("Waiting for Android device (USB Debugging ON)...");
+        maybe_redraw("3:SEARCH_USB", &ctx);
         while (!adb.connect_device()) {
             for (int k = 0; k < 20; ++k) {
                 poll_http_status();

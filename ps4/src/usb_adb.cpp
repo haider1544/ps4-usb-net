@@ -275,6 +275,7 @@ bool AdbUsb::connect_device() {
     fn_FreeDeviceList(list);
     if (!dev_handle_) return false;
 
+    if (idle_) idle_();
     const char* banner = "host::";
     if (!send_packet(A_CNXN, 0x01000001u, 64 * 1024, banner, static_cast<uint32_t>(std::strlen(banner) + 1))) {
         disconnect(); return false;
