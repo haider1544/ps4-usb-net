@@ -76,7 +76,7 @@ static void poll_http_status() {
         char req[256];
         (void)::recv(c, req, sizeof(req), MSG_DONTWAIT);
         std::string body = app_log::buffer();
-        if (g_ctx_ptr) { uint32_t utx=0,urx=0,syn=0,est=0,rst=0,td=0; if (g_ctx_ptr->relay) { est = (uint32_t)g_ctx_ptr->relay->active_chans(); syn = g_ctx_ptr->relay->total_chans(); } char sb[220]; std::snprintf(sb, sizeof(sb), "\n--- LIVE v28 ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d okay=%u wtx=%u wrx=%u rtry=%u loop_ms=%llu loops=%llu rrc=%d\nutx=%u urx=%u syn=%u est=%u rst=%u tdata=%u\n", (unsigned long long)g_ctx_ptr->rx_bytes, (unsigned long long)g_ctx_ptr->tx_bytes, g_ctx_ptr->adb->is_tunnel_open()?1:0, g_ctx_ptr->adb->tx_queue_len(), g_ctx_ptr->adb->is_peer_ready()?1:0, g_ctx_ptr->adb->okay_rx(), g_ctx_ptr->adb->wrte_tx(), g_ctx_ptr->adb->wrte_rx(), g_ctx_ptr->adb->retries(), (unsigned long long)g_loop_ms, (unsigned long long)g_loops, g_ctx_ptr->adb->last_rrc(), utx, urx, syn, est, rst, td); body += sb; }
+        if (g_ctx_ptr) { if (g_ctx_ptr->relay) { est = (uint32_t)g_ctx_ptr->relay->active_chans(); syn = g_ctx_ptr->relay->total_chans(); } char sb[220]; std::snprintf(sb, sizeof(sb), "\n--- LIVE v28 ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d okay=%u wtx=%u wrx=%u rtry=%u loop_ms=%llu loops=%llu rrc=%d\nutx=%u urx=%u syn=%u est=%u rst=%u tdata=%u\n", (unsigned long long)g_ctx_ptr->rx_bytes, (unsigned long long)g_ctx_ptr->tx_bytes, g_ctx_ptr->adb->is_tunnel_open()?1:0, g_ctx_ptr->adb->tx_queue_len(), g_ctx_ptr->adb->is_peer_ready()?1:0, g_ctx_ptr->adb->okay_rx(), g_ctx_ptr->adb->wrte_tx(), g_ctx_ptr->adb->wrte_rx(), g_ctx_ptr->adb->retries(), (unsigned long long)g_loop_ms, (unsigned long long)g_loops, g_ctx_ptr->adb->last_rrc(), utx, urx, syn, est, rst, td); body += sb; }
         char hdr[256];
         int hlen = std::snprintf(
             hdr, sizeof(hdr),
@@ -195,7 +195,7 @@ int main() {
                 poll_http_status();
                 if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
                 if (now_ms() - last_stat >= 4000 && (ctx.rx_bytes != lrx || ctx.tx_bytes != ltx)) { last_stat = now_ms(); lrx = ctx.rx_bytes; ltx = ctx.tx_bytes; app_log::log("[stat] rx=%llu tx=%llu q=%zu ready=%d", (unsigned long long)lrx, (unsigned long long)ltx, adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); }
-                uint32_t utx=0,urx=0,syn=0,est=0,rst=0,td=0; relay.get_stats(utx,urx,syn,est,rst,td); char st[96]; std::snprintf(st, sizeof(st), "%s S5:%zu/%u Q:%zu R:%d", adb.is_tunnel_open() ? "OPEN" : "ADB", relay.active_chans(), relay.total_chans(), adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); maybe_redraw(st, &ctx);
+                char st[96]; std::snprintf(st, sizeof(st), "%s S5:%zu/%u Q:%zu R:%d", adb.is_tunnel_open() ? "OPEN" : "ADB", relay.active_chans(), relay.total_chans(), adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); maybe_redraw(st, &ctx);
                 uint64_t t0 = now_ms();
                 int pr = adb.poll_usb(on_usb_data, &ctx, 50);
                 g_loop_ms = now_ms() - t0;
