@@ -109,9 +109,7 @@ int main() {
     init_http_status();
     g_socks5.start(1080);
     int g_avail_build = -1;
-    app_log::log("[upd] Checking latest build...");
-    maybe_redraw("CHECKING UPDATE", nullptr);
-    if (false && updater::init()) {
+            if (false && updater::init()) {
         int lat = updater::check_latest_build();
         if (lat > updater::kCurrentBuild) {
             g_avail_build = lat;
@@ -127,34 +125,7 @@ int main() {
             app_log::log("[upd] Up to date (#%d)", updater::kCurrentBuild);
         }
     }
-    if (g_socks5.start(1080)) {
-        app_log::log("[s5] READY! Point SocksDroid to PS4_IP:1080");
-        for (;;) {
-            poll_http_status();
-            g_socks5.poll(10);
-            if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
-            char s5[64];
-            std::snprintf(s5, sizeof(s5), "SOCKS5 :1080 C:%zu/%u", g_socks5.active_conns(), g_socks5.total_conns());
-            static AppCtx dummy{nullptr, {}, nullptr, 0, 0};
-            dummy.rx_bytes = g_socks5.rx_bytes();
-            dummy.tx_bytes = g_socks5.tx_bytes();
-            maybe_redraw(s5, &dummy);
-        }
-    }
-    if (g_socks5.start(1080)) {
-        app_log::log("[s5] READY! Point Super Proxy to PS4_IP:1080");
-        for (;;) {
-            poll_http_status();
-            g_socks5.poll(10);
-            if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
-            char s5[64];
-            std::snprintf(s5, sizeof(s5), "SOCKS5 :1080 C:%zu/%u", g_socks5.active_conns(), g_socks5.total_conns());
-            static AppCtx dummy{nullptr, {}, nullptr, 0, 0};
-            dummy.rx_bytes = g_socks5.rx_bytes();
-            dummy.tx_bytes = g_socks5.tx_bytes();
-            maybe_redraw(s5, &dummy);
-        }
-    }
+
     maybe_redraw("INITIALIZING", nullptr);
 
     maybe_redraw("1:USB_INIT", nullptr);
