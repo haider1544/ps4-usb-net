@@ -1,4 +1,4 @@
-#include "net_relay.hpp"
+#include "mux_relay.hpp"
 #include "status_log.hpp"
 #include "tv_ui.hpp"
 #include "usb_adb.hpp"
@@ -18,7 +18,7 @@
 struct AppCtx {
     usb_adb::AdbUsb* adb;
     std::vector<uint8_t> rx_buf;
-    net_relay::Relay* relay;
+    mux_relay::Relay* relay;
     uint64_t rx_bytes = 0;
     uint64_t tx_bytes = 0;
 };
@@ -76,7 +76,7 @@ static void poll_http_status() {
         char req[256];
         (void)::recv(c, req, sizeof(req), MSG_DONTWAIT);
         std::string body = app_log::buffer();
-        if (g_ctx_ptr) { uint32_t utx=0,urx=0,syn=0,est=0,rst=0,td=0; if (g_ctx_ptr->relay) g_ctx_ptr->relay->get_stats(utx,urx,syn,est,rst,td); char sb[220]; std::snprintf(sb, sizeof(sb), "\n--- LIVE v28 ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d okay=%u wtx=%u wrx=%u rtry=%u loop_ms=%llu loops=%llu rrc=%d\nutx=%u urx=%u syn=%u est=%u rst=%u tdata=%u\n", (unsigned long long)g_ctx_ptr->rx_bytes, (unsigned long long)g_ctx_ptr->tx_bytes, g_ctx_ptr->adb->is_tunnel_open()?1:0, g_ctx_ptr->adb->tx_queue_len(), g_ctx_ptr->adb->is_peer_ready()?1:0, g_ctx_ptr->adb->okay_rx(), g_ctx_ptr->adb->wrte_tx(), g_ctx_ptr->adb->wrte_rx(), g_ctx_ptr->adb->retries(), (unsigned long long)g_loop_ms, (unsigned long long)g_loops, g_ctx_ptr->adb->last_rrc(), utx, urx, syn, est, rst, td); body += sb; }
+        if (g_ctx_ptr) { uint32_t utx=0,urx=0,syn=0,est=0,rst=0,td=0; if (g_ctx_ptr->relay) { est = (uint32_t)g_ctx_ptr->relay->active_chans(); syn = g_ctx_ptr->relay->total_chans(); } char sb[220]; std::snprintf(sb, sizeof(sb), "\n--- LIVE v28 ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d okay=%u wtx=%u wrx=%u rtry=%u loop_ms=%llu loops=%llu rrc=%d\nutx=%u urx=%u syn=%u est=%u rst=%u tdata=%u\n", (unsigned long long)g_ctx_ptr->rx_bytes, (unsigned long long)g_ctx_ptr->tx_bytes, g_ctx_ptr->adb->is_tunnel_open()?1:0, g_ctx_ptr->adb->tx_queue_len(), g_ctx_ptr->adb->is_peer_ready()?1:0, g_ctx_ptr->adb->okay_rx(), g_ctx_ptr->adb->wrte_tx(), g_ctx_ptr->adb->wrte_rx(), g_ctx_ptr->adb->retries(), (unsigned long long)g_loop_ms, (unsigned long long)g_loops, g_ctx_ptr->adb->last_rrc(), utx, urx, syn, est, rst, td); body += sb; }
         char hdr[256];
         int hlen = std::snprintf(
             hdr, sizeof(hdr),
@@ -90,31 +90,16 @@ static void poll_http_status() {
 
 static void on_relay_to_phone(const uint8_t* pkt, size_t len, void* user) {
     auto* ctx = static_cast<AppCtx*>(user);
-    if (!ctx->adb->is_tunnel_open() || len > 1500) return;
-    uint8_t frame[1502];
-    frame[0] = static_cast<uint8_t>((len >> 8) & 0xFF);
-    frame[1] = static_cast<uint8_t>(len & 0xFF);
-    std::memcpy(frame + 2, pkt, len);
+    if (!ctx || !ctx->adb->is_tunnel_open() || len == 0) return;
     ctx->tx_bytes += len;
-    ctx->adb->send_tunnel_data(frame, len + 2);
+    ctx->adb->send_tunnel_data(pkt, len);
 }
 
 static void on_usb_data(const uint8_t* data, size_t len, void* user) {
     auto* ctx = static_cast<AppCtx*>(user);
     if (!ctx || !data || len == 0) return;
-    ctx->rx_buf.insert(ctx->rx_buf.end(), data, data + len);
-    while (ctx->rx_buf.size() >= 2) {
-        uint16_t pkt_len = (static_cast<uint16_t>(ctx->rx_buf[0]) << 8) | ctx->rx_buf[1];
-        if (pkt_len == 0 || pkt_len > 2048) {
-            app_log::log("[usb] drop bad frame len=%u", static_cast<unsigned>(pkt_len));
-            ctx->rx_buf.erase(ctx->rx_buf.begin(), ctx->rx_buf.begin() + 1);
-            continue;
-        }
-        if (ctx->rx_buf.size() < 2u + pkt_len) break;
-        ctx->rx_bytes += pkt_len;
-        if (ctx->relay) ctx->relay->handle_phone_packet(ctx->rx_buf.data() + 2, pkt_len);
-        ctx->rx_buf.erase(ctx->rx_buf.begin(), ctx->rx_buf.begin() + 2 + pkt_len);
-    }
+    ctx->rx_bytes += len;
+    if (ctx->relay) ctx->relay->on_usb_bytes(data, len);
 }
 
 int main() {
@@ -183,7 +168,7 @@ int main() {
 
     maybe_redraw("2:INIT_OK", nullptr);
     AppCtx ctx{&adb, {}, nullptr, 0, 0};
-    net_relay::Relay relay(on_relay_to_phone, &ctx);
+    mux_relay::Relay relay(on_relay_to_phone, &ctx);
     ctx.relay = &relay;
     g_ctx_ptr = &ctx;
     adb.set_idle([]{ poll_http_status(); maybe_redraw("CONNECTING ADB", g_ctx_ptr); });
@@ -210,12 +195,12 @@ int main() {
                 poll_http_status();
                 if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
                 if (now_ms() - last_stat >= 4000 && (ctx.rx_bytes != lrx || ctx.tx_bytes != ltx)) { last_stat = now_ms(); lrx = ctx.rx_bytes; ltx = ctx.tx_bytes; app_log::log("[stat] rx=%llu tx=%llu q=%zu ready=%d", (unsigned long long)lrx, (unsigned long long)ltx, adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); }
-                uint32_t utx=0,urx=0,syn=0,est=0,rst=0,td=0; relay.get_stats(utx,urx,syn,est,rst,td); char st[96]; std::snprintf(st, sizeof(st), "%s Q:%zu R:%d E:%u D:%u", adb.is_tunnel_open() ? "OPEN" : "ADB", adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0, est, td); maybe_redraw(st, &ctx);
+                uint32_t utx=0,urx=0,syn=0,est=0,rst=0,td=0; relay.get_stats(utx,urx,syn,est,rst,td); char st[96]; std::snprintf(st, sizeof(st), "%s S5:%zu/%u Q:%zu R:%d", adb.is_tunnel_open() ? "OPEN" : "ADB", relay.active_chans(), relay.total_chans(), adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); maybe_redraw(st, &ctx);
                 uint64_t t0 = now_ms();
                 int pr = adb.poll_usb(on_usb_data, &ctx, 50);
                 g_loop_ms = now_ms() - t0;
                 if (pr < 0) { ok = false; }
-                if (ok) { relay.poll_sockets(2, !adb.tx_busy()); g_socks5.poll(0); adb.flush_tx(); }
+                if (ok) { g_socks5.poll(0); relay.poll(2, !adb.tx_busy()); adb.flush_tx(); g_socks5.poll(0); adb.flush_tx(); }
             }
             app_log::log("Tunnel closed, retrying...");
             for (int k = 0; k < 10; ++k) {
