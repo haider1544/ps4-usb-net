@@ -3,14 +3,10 @@ package com.ps4usbnet
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
-import android.net.IpPrefix
 import android.net.VpnService
-import android.os.Build
-import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import java.io.DataInputStream
-import java.io.FileInputStream
-import java.io.FileOutputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -18,7 +14,9 @@ import java.net.Socket
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 object TunnelStats {
@@ -40,14 +38,9 @@ object TunnelStats {
     }
 
     fun getLogs(): String = synchronized(logs) { logs.joinToString("\n") }
-
     fun clearLogs() = synchronized(logs) { logs.clear() }
-
     fun resetCounters() {
-        rxBytes.set(0)
-        txBytes.set(0)
-        rxPkts.set(0)
-        txPkts.set(0)
+        rxBytes.set(0); txBytes.set(0); rxPkts.set(0); txPkts.set(0)
     }
 }
 
@@ -56,26 +49,36 @@ class Ps4VpnService : VpnService() {
         const val ACTION_START = "com.ps4usbnet.START"
         const val ACTION_STOP = "com.ps4usbnet.STOP"
         const val PORT = 31416
+        const val SOCKS_PORT = 1080
+        private const val CMD_OPEN = 1
+        private const val CMD_DATA = 2
+        private const val CMD_CLOSE = 3
     }
 
     private val running = AtomicBoolean(false)
-    private var tunFd: ParcelFileDescriptor? = null
-    private var serverSocket: ServerSocket? = null
-    @Volatile private var clientSocket: Socket? = null
-    private var workerThread: Thread? = null
+    private val nextChanId = AtomicInteger(1)
+    private val channels = ConcurrentHashMap<Int, Socket>()
+    private var usbServer: ServerSocket? = null
+    private var socksServer: ServerSocket? = null
+    @Volatile private var usbSocket: Socket? = null
+    @Volatile private var usbOut: OutputStream? = null
+    private val usbWriteLock = Any()
+    private val firstTx = AtomicBoolean(false)
+    private val firstRx = AtomicBoolean(false)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopVpn()
+            stopBridge()
             return START_NOT_STICKY
         }
         if (running.compareAndSet(false, true)) {
             TunnelStats.running = true
             TunnelStats.resetCounters()
+            firstTx.set(false); firstRx.set(false)
             TunnelStats.state = "Listening on 127.0.0.1:$PORT"
-            TunnelStats.log("Starting VPN tunnel service...")
+            TunnelStats.log("Starting USB SOCKS5 bridge...")
             startForegroundNotif()
-            setupVpnAndListen()
+            startServers()
         }
         return START_STICKY
     }
@@ -86,139 +89,163 @@ class Ps4VpnService : VpnService() {
         nm.createNotificationChannel(NotificationChannel(chId, "PS4 USB Net", NotificationManager.IMPORTANCE_LOW))
         val notif = NotificationCompat.Builder(this, chId)
             .setContentTitle("PS4 USB Net")
-            .setContentText("Sharing PS4 internet over USB")
+            .setContentText("USB SOCKS5 bridge on 127.0.0.1:$SOCKS_PORT")
             .setSmallIcon(R.mipmap.ic_launcher)
             .build()
         startForeground(1, notif)
     }
 
-    private fun setupVpnAndListen() {
-        try {
-            val builder = Builder()
-                .setSession("PS4 USB Net")
-                .addAddress("10.0.2.2", 32)
-                .addRoute("0.0.0.0", 0)
-                .addDnsServer("8.8.8.8")
-                .addDnsServer("1.1.1.1")
-                .setMtu(1500)
-                .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setMetered(false) }
-                .addDisallowedApplication(packageName)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                listOf("192.168.0.0" to 16, "10.0.0.0" to 8, "172.16.0.0" to 12).forEach { (ip, len) ->
-                    builder.excludeRoute(IpPrefix(InetAddress.getByName(ip), len))
-                }
-                TunnelStats.log("LAN bypass enabled (192.168/16, 10/8, 172.16/12)")
-            }
-
-            tunFd = builder.establish()
-            if (tunFd == null) {
-                TunnelStats.state = "Error: VPN establish failed"
-                TunnelStats.log("ERROR: VpnService.Builder.establish() returned null")
-                stopVpn()
-                return
-            }
-            TunnelStats.log("TUN interface up (10.0.2.2/32, MTU 1500)")
-        } catch (e: Exception) {
-            TunnelStats.state = "Error: ${e.message}"
-            TunnelStats.log("ERROR setupVpn: ${e.message}")
-            stopVpn()
-            return
+    private fun sendFrame(chanId: Int, cmd: Int, data: ByteArray? = null, len: Int = 0) {
+        val out = usbOut ?: return
+        val hdr = byteArrayOf(
+            ((chanId ushr 8) and 0xFF).toByte(),
+            (chanId and 0xFF).toByte(),
+            cmd.toByte(),
+            ((len ushr 8) and 0xFF).toByte(),
+            (len and 0xFF).toByte()
+        )
+        synchronized(usbWriteLock) {
+            out.write(hdr)
+            if (len > 0 && data != null) out.write(data, 0, len)
+            out.flush()
         }
+        if (cmd == CMD_DATA && len > 0) {
+            TunnelStats.txBytes.addAndGet(len.toLong())
+            TunnelStats.txPkts.incrementAndGet()
+            if (firstTx.compareAndSet(false, true)) TunnelStats.log("First USB TX: $len B")
+        }
+    }
 
-        workerThread = Thread {
+    private fun startServers() {
+        Thread {
             try {
-                serverSocket = ServerSocket().apply {
+                usbServer = ServerSocket().apply {
                     reuseAddress = true
                     bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 4)
                 }
-                TunnelStats.log("Listening on 127.0.0.1:$PORT (waiting for PS4 ADB)")
+                TunnelStats.log("Waiting for PS4 ADB on 127.0.0.1:$PORT")
                 while (running.get()) {
-                    val client = serverSocket?.accept() ?: break
-                    client.tcpNoDelay = true
-                    clientSocket = client
-                    TunnelStats.state = "Connected to PS4"
-                    TunnelStats.log("PS4 connected from ${client.remoteSocketAddress}")
-                    handleClient(client)
+                    val c = usbServer?.accept() ?: break
+                    c.tcpNoDelay = true
+                    usbSocket = c
+                    usbOut = c.getOutputStream()
+                    TunnelStats.state = "Connected (SOCKS5 :$SOCKS_PORT)"
+                    TunnelStats.log("PS4 connected from ${c.remoteSocketAddress}")
+                    handlePs4(c)
                 }
             } catch (e: Exception) {
-                if (running.get()) TunnelStats.log("ERROR server: ${e.message}")
+                if (running.get()) TunnelStats.log("USB server error: ${e.message}")
             }
-        }.apply { start() }
+        }.start()
+
+        Thread {
+            try {
+                socksServer = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), SOCKS_PORT), 32)
+                }
+                TunnelStats.log("Local SOCKS5 listening on 127.0.0.1:$SOCKS_PORT")
+                while (running.get()) {
+                    val local = socksServer?.accept() ?: break
+                    local.tcpNoDelay = true
+                    if (usbOut == null) {
+                        local.close()
+                        continue
+                    }
+                    handleLocalClient(local)
+                }
+            } catch (e: Exception) {
+                if (running.get()) TunnelStats.log("SOCKS5 server error: ${e.message}")
+            }
+        }.start()
     }
 
-    private fun handleClient(sock: Socket) {
-        val fd = tunFd?.fileDescriptor ?: return
-        val tunIn = FileInputStream(fd)
-        val tunOut = FileOutputStream(fd)
-        val sockIn = DataInputStream(sock.getInputStream())
-        val sockOut = sock.getOutputStream()
-
-        val reader = Thread {
-            val buf = ByteArray(2048)
-            val frame = ByteArray(2050)
-            try {
-                while (running.get()) {
-                    val n = tunIn.read(buf)
-                    if (n <= 0) break
-                    frame[0] = ((n ushr 8) and 0xFF).toByte()
-                    frame[1] = (n and 0xFF).toByte()
-                    System.arraycopy(buf, 0, frame, 2, n)
-                    synchronized(sockOut) {
-                        sockOut.write(frame, 0, n + 2)
-                        sockOut.flush()
-                    }
-                    TunnelStats.txBytes.addAndGet(n.toLong())
-                    if (TunnelStats.txPkts.incrementAndGet() == 1L) TunnelStats.log("First TUN TX: $n B")
-                }
-            } catch (e: Exception) {
-                if (running.get()) TunnelStats.log("TX end: ${e.message}")
-            }
-        }.apply { start() }
-
-        val rxBuf = ByteArray(2048)
+    private fun handlePs4(sock: Socket) {
+        val inp = DataInputStream(sock.getInputStream())
+        val buf = ByteArray(16384)
         try {
             while (running.get()) {
-                val len = sockIn.readUnsignedShort()
-                if (len <= 0 || len > rxBuf.size) {
-                    TunnelStats.log("ERROR bad frame len=$len")
+                val chanId = inp.readUnsignedShort()
+                val cmd = inp.readUnsignedByte()
+                val len = inp.readUnsignedShort()
+                if (len > buf.size) {
+                    TunnelStats.log("ERROR bad mux len=$len")
                     break
                 }
-                sockIn.readFully(rxBuf, 0, len)
-                tunOut.write(rxBuf, 0, len)
-                TunnelStats.rxBytes.addAndGet(len.toLong())
-                if (TunnelStats.rxPkts.incrementAndGet() == 1L) TunnelStats.log("First TUN RX: $len B")
+                if (len > 0) inp.readFully(buf, 0, len)
+                when (cmd) {
+                    CMD_DATA -> {
+                        val ls = channels[chanId]
+                        if (ls != null) {
+                            try {
+                                ls.getOutputStream().write(buf, 0, len)
+                                ls.getOutputStream().flush()
+                                TunnelStats.rxBytes.addAndGet(len.toLong())
+                                TunnelStats.rxPkts.incrementAndGet()
+                                if (firstRx.compareAndSet(false, true)) TunnelStats.log("First USB RX: $len B")
+                            } catch (_: Exception) {
+                                channels.remove(chanId)?.close()
+                                try { sendFrame(chanId, CMD_CLOSE) } catch (_: Exception) {}
+                            }
+                        }
+                    }
+                    CMD_CLOSE -> channels.remove(chanId)?.let { try { it.close() } catch (_: Exception) {} }
+                }
             }
         } catch (e: Exception) {
-            if (running.get()) TunnelStats.log("RX end: ${e.message}")
+            if (running.get()) TunnelStats.log("PS4 RX end: ${e.message}")
         } finally {
-            try { sockIn.close() } catch (_: Exception) {}
-            try { sockOut.close() } catch (_: Exception) {}
+            usbOut = null
+            usbSocket = null
+            channels.values.forEach { try { it.close() } catch (_: Exception) {} }
+            channels.clear()
             try { sock.close() } catch (_: Exception) {}
-            clientSocket = null
-            reader.interrupt()
             if (running.get()) {
                 TunnelStats.state = "Listening on 127.0.0.1:$PORT"
-                TunnelStats.log("PS4 disconnected, waiting for reconnect...")
+                TunnelStats.log("PS4 disconnected, waiting...")
             }
         }
     }
 
-    private fun stopVpn() {
+    private fun handleLocalClient(local: Socket) {
+        var id = nextChanId.getAndIncrement() and 0xFFFF
+        if (id == 0) id = nextChanId.getAndIncrement() and 0xFFFF
+        channels[id] = local
+        Thread {
+            val buf = ByteArray(4096)
+            try {
+                sendFrame(id, CMD_OPEN)
+                val lin = local.getInputStream()
+                while (running.get() && usbOut != null) {
+                    val n = lin.read(buf)
+                    if (n <= 0) break
+                    sendFrame(id, CMD_DATA, buf, n)
+                }
+            } catch (_: Exception) {
+            } finally {
+                channels.remove(id)
+                try { sendFrame(id, CMD_CLOSE) } catch (_: Exception) {}
+                try { local.close() } catch (_: Exception) {}
+            }
+        }.start()
+    }
+
+    private fun stopBridge() {
         running.set(false)
         TunnelStats.running = false
         TunnelStats.state = "Stopped"
-        TunnelStats.log("VPN stopped")
-        try { clientSocket?.close() } catch (_: Exception) {}
-        try { serverSocket?.close() } catch (_: Exception) {}
-        try { tunFd?.close() } catch (_: Exception) {}
-        workerThread?.interrupt()
+        TunnelStats.log("Bridge stopped")
+        channels.values.forEach { try { it.close() } catch (_: Exception) {} }
+        channels.clear()
+        try { usbSocket?.close() } catch (_: Exception) {}
+        try { usbServer?.close() } catch (_: Exception) {}
+        try { socksServer?.close() } catch (_: Exception) {}
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        stopVpn()
+        stopBridge()
         super.onDestroy()
     }
 }
