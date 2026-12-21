@@ -111,7 +111,7 @@ int main() {
     int g_avail_build = -1;
     app_log::log("[upd] Checking latest build...");
     maybe_redraw("CHECKING UPDATE", nullptr);
-    if (updater::init()) {
+    if (false && updater::init()) {
         int lat = updater::check_latest_build();
         if (lat > updater::kCurrentBuild) {
             g_avail_build = lat;
