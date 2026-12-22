@@ -27,7 +27,7 @@ static void tune(int fd) {
     if (fl >= 0) ::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
     int one = 1;
     ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-    struct timeval tv{2, 0};
+    struct timeval tv{0, 500000};
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 }
@@ -38,7 +38,7 @@ static std::vector<DnsEntry> g_dns_cache;
 static bool dns_udp_query(const char* host, const char* dns_ip, uint32_t* out_ip) {
     int s = ::socket(AF_INET, SOCK_DGRAM, 0);
     if (s < 0) return false;
-    struct timeval tv{1, 500000};
+    struct timeval tv{0, 350000};
     ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
