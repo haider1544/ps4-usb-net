@@ -284,7 +284,13 @@ class Ps4VpnService : VpnService() {
                 socks5:
                   port: $SOCKS_PORT
                   address: 127.0.0.1
-                  udp: 'udp'
+                  udp: 'tcp'
+                mapdns:
+                  address: 198.18.0.2
+                  port: 53
+                  network: 198.18.0.0
+                  netmask: 255.254.0.0
+                  cache-size: 10000
                 misc:
                   task-stack-size: 81920
                   tcp-buffer-size: 65536
@@ -299,8 +305,7 @@ class Ps4VpnService : VpnService() {
                 .setMtu(1500)
                 .addAddress("198.18.0.1", 30)
                 .addRoute("0.0.0.0", 0)
-                .addDnsServer("1.1.1.1")
-                .addDnsServer("8.8.8.8")
+                .addDnsServer("198.18.0.2")
                 .addDisallowedApplication(packageName)
                 .establish()
             if (pfd == null) {
