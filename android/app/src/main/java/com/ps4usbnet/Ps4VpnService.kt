@@ -16,6 +16,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -64,6 +66,7 @@ class Ps4VpnService : VpnService() {
     @Volatile private var usbSocket: Socket? = null
     @Volatile private var usbOut: OutputStream? = null
     private val usbWriteLock = Any()
+    private val txQueue = LinkedBlockingQueue<ByteArray>(512)
     private var wakeLock: PowerManager.WakeLock? = null
     private val firstTx = AtomicBoolean(false)
     private val firstRx = AtomicBoolean(false)
@@ -99,26 +102,15 @@ class Ps4VpnService : VpnService() {
     }
 
     private fun sendFrame(chanId: Int, cmd: Int, data: ByteArray? = null, len: Int = 0) {
-        val out = usbOut ?: return
-        val hdr = byteArrayOf(
-            ((chanId ushr 8) and 0xFF).toByte(),
-            (chanId and 0xFF).toByte(),
-            cmd.toByte(),
-            ((len ushr 8) and 0xFF).toByte(),
-            (len and 0xFF).toByte()
-        )
-        try {
-            synchronized(usbWriteLock) {
-                out.write(hdr)
-                if (len > 0 && data != null) out.write(data, 0, len)
-                out.flush()
-            }
-        } catch (e: Exception) {
-            TunnelStats.log("USB TX err, resetting: ${e.message}")
-            usbOut = null
-            try { usbSocket?.close() } catch (_: Exception) {}
-            return
-        }
+        if (usbOut == null || !running.get()) return
+        val pkt = ByteArray(5 + len)
+        pkt[0] = ((chanId ushr 8) and 0xFF).toByte()
+        pkt[1] = (chanId and 0xFF).toByte()
+        pkt[2] = cmd.toByte()
+        pkt[3] = ((len ushr 8) and 0xFF).toByte()
+        pkt[4] = (len and 0xFF).toByte()
+        if (len > 0 && data != null) System.arraycopy(data, 0, pkt, 5, len)
+        if (!txQueue.offer(pkt)) return
         if (cmd == CMD_DATA && len > 0) {
             TunnelStats.txBytes.addAndGet(len.toLong())
             TunnelStats.txPkts.incrementAndGet()
@@ -141,7 +133,22 @@ class Ps4VpnService : VpnService() {
                     usbOut = c.getOutputStream()
                     TunnelStats.state = "Connected (SOCKS5 :$SOCKS_PORT)"
                     TunnelStats.log("PS4 connected from ${c.remoteSocketAddress}")
+                    txQueue.clear()
+                    val writer = Thread {
+                        try {
+                            val out = c.getOutputStream()
+                            while (running.get() && usbSocket === c) {
+                                val pkt = txQueue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                                out.write(pkt)
+                                out.flush()
+                            }
+                        } catch (_: Exception) {
+                            try { c.close() } catch (_: Exception) {}
+                        }
+                    }
+                    writer.start()
                     handlePs4(c)
+                    writer.interrupt()
                 }
             } catch (e: Exception) {
                 if (running.get()) TunnelStats.log("USB server error: ${e.message}")
@@ -208,7 +215,8 @@ class Ps4VpnService : VpnService() {
             usbOut = null
             usbSocket = null
             channels.values.forEach { try { it.close() } catch (_: Exception) {} }
-            channels.clear()
+            txQueue.clear()
+        channels.clear()
             try { sock.close() } catch (_: Exception) {}
             if (running.get()) {
                 TunnelStats.state = "Listening on 127.0.0.1:$PORT"
