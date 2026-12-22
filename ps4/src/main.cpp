@@ -147,6 +147,8 @@ int main() {
     for (;;) {
         app_log::log("Waiting for Android device (USB Debugging ON)...");
         maybe_redraw("3:SEARCH_USB", &ctx);
+        app_log::log("[main] 3A:calling connect");
+        maybe_redraw("3A:CALL", &ctx);
         while (!adb.connect_device()) {
             for (int k = 0; k < 20; ++k) {
                 poll_http_status();

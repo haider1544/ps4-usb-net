@@ -226,7 +226,9 @@ bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t*
 }
 
 bool AdbUsb::connect_device() {
-    disconnect();
+    app_log::log("[usb] 3B:enter connect");
+    if (idle_) idle_();
+    if (dev_handle_) disconnect();
     usbd_device** list = nullptr;
     app_log::log("[usb] 4:calling GetDeviceList...");
     if (idle_) idle_();
