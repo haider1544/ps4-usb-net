@@ -222,22 +222,22 @@ void Relay::poll(int timeout_ms, bool allow_read) {
             auto& c = impl_->chans[idxs[k]]; short rev = fds[k].revents;
             if (!c.conn_ok && (rev & (POLLOUT | POLLERR | POLLHUP))) {
                 int err = 0; socklen_t el = sizeof(err); ::getsockopt(c.rfd, SOL_SOCKET, SO_ERROR, &err, &el);
-                if (err == 0) c.conn_ok = true; else { impl_->close_chan(c); continue; }
+                if (err == 0) c.conn_ok = true; else { app_log::log("[s5] X so=%d", err); impl_->close_chan(c); continue; }
             }
             if (c.conn_ok && !c.c2r.empty()) {
                 while (!c.c2r.empty()) {
                     ssize_t n = ::send(c.rfd, c.c2r.data(), c.c2r.size(), MSG_DONTWAIT);
                     if (n > 0) c.c2r.erase(c.c2r.begin(), c.c2r.begin() + n);
                     else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOTCONN || errno == EINPROGRESS || errno == EALREADY)) break;
-                    else { impl_->close_chan(c); break; }
+                    else { if (errno != 0) { app_log::log("[s5] X se=%d", errno); impl_->close_chan(c); } break; }
                 }
             }
             if (c.st == St::RELAY && c.conn_ok && allow_read && (rev & (POLLIN | POLLHUP))) {
                 for (int r = 0; r < 4; ++r) {
                     ssize_t n = ::recv(c.rfd, tmp, sizeof(tmp), MSG_DONTWAIT);
                     if (n > 0) { impl_->send_frame(c.id, CMD_DATA, tmp, (uint16_t)n); if ((size_t)n < sizeof(tmp)) break; }
-                    else if (n == 0) { impl_->close_chan(c); break; }
-                    else { if (errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOTCONN && errno != EINPROGRESS) impl_->close_chan(c); break; }
+                    else if (n == 0) { app_log::log("[s5] X eof"); impl_->close_chan(c); break; }
+                    else { if (errno != 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOTCONN && errno != EINPROGRESS) { app_log::log("[s5] X re=%d", errno); impl_->close_chan(c); } break; }
                 }
             }
         }
