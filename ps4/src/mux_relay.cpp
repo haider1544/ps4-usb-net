@@ -166,7 +166,7 @@ struct Relay::Impl {
                 ::close(rfd); uint8_t r[10] = {5, 5, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10); close_chan(c); return;
             }
             c.rfd = rfd; c.conn_ok = (rc == 0); c.st = St::RELAY;
-            // quiet for speed
+            /* quiet */
             uint8_t r[10] = {5, 0, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10);
             if (!c.in.empty()) { c.c2r.insert(c.c2r.end(), c.in.begin(), c.in.end()); c.in.clear(); }
         }
@@ -236,7 +236,7 @@ void Relay::poll(int timeout_ms, bool allow_read) {
                 for (int r = 0; r < 4; ++r) {
                     ssize_t n = ::recv(c.rfd, tmp, sizeof(tmp), MSG_DONTWAIT);
                     if (n > 0) { c.dn += (uint32_t)n; impl_->send_frame(c.id, CMD_DATA, tmp, (uint16_t)n); if ((size_t)n < sizeof(tmp)) break; }
-                    else if (n == 0) { // quiet for speed impl_->close_chan(c); break; }
+                    else if (n == 0) { /* quiet */ impl_->close_chan(c); break; }
                     else { if (errno != 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOTCONN && errno != EINPROGRESS) { app_log::log("[s5] X re=%d", errno); impl_->close_chan(c); } break; }
                 }
             }
