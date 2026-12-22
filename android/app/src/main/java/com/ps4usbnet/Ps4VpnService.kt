@@ -5,6 +5,9 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.os.PowerManager
 import android.net.VpnService
+import java.io.File
+import hev.htproxy.TProxyService
+import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import java.io.DataInputStream
 import java.io.OutputStream
@@ -63,6 +66,7 @@ class Ps4VpnService : VpnService() {
     private val channels = ConcurrentHashMap<Int, Socket>()
     private var usbServer: ServerSocket? = null
     private var socksServer: ServerSocket? = null
+    private var tunPfd: ParcelFileDescriptor? = null
     @Volatile private var usbSocket: Socket? = null
     @Volatile private var usbOut: OutputStream? = null
     private val usbWriteLock = Any()
@@ -162,6 +166,7 @@ class Ps4VpnService : VpnService() {
                     bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), SOCKS_PORT), 32)
                 }
                 TunnelStats.log("Local SOCKS5 listening on 127.0.0.1:$SOCKS_PORT")
+                startTun2Socks()
                 while (running.get()) {
                     val local = socksServer?.accept() ?: break
                     local.tcpNoDelay = true
@@ -249,6 +254,7 @@ class Ps4VpnService : VpnService() {
     }
 
     private fun stopBridge() {
+        stopTun2Socks()
         running.set(false)
         TunnelStats.running = false
         TunnelStats.state = "Stopped"
@@ -262,6 +268,58 @@ class Ps4VpnService : VpnService() {
         wakeLock = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    private fun startTun2Socks() {
+        if (tunPfd != null) return
+        try {
+            val cfg = File(cacheDir, "hev-socks5.yml")
+            cfg.writeText(
+                """
+                tunnel:
+                  name: tun0
+                  mtu: 1500
+                  multi-queue: false
+                  ipv4: 198.18.0.1
+                socks5:
+                  port: $SOCKS_PORT
+                  address: 127.0.0.1
+                  udp: 'udp'
+                misc:
+                  task-stack-size: 81920
+                  tcp-buffer-size: 65536
+                  max-session-count: 1024
+                  connect-timeout: 10000
+                  read-write-timeout: 300000
+                  log-level: warn
+                """.trimIndent()
+            )
+            val pfd = Builder()
+                .setSession("PS4 USB Net")
+                .setMtu(1500)
+                .addAddress("198.18.0.1", 30)
+                .addRoute("0.0.0.0", 0)
+                .addDnsServer("1.1.1.1")
+                .addDnsServer("8.8.8.8")
+                .addDisallowedApplication(packageName)
+                .establish()
+            if (pfd == null) {
+                TunnelStats.log("VPN establish returned null (allow VPN permission)")
+                return
+            }
+            tunPfd = pfd
+            val ok = TProxyService.TProxyStartService(cfg.absolutePath, pfd.fd)
+            TunnelStats.log(if (ok) "tun2socks VPN started (no Super Proxy!)" else "tun2socks start returned false")
+        } catch (e: Exception) {
+            TunnelStats.log("tun2socks err: ${e.message}")
+            stopTun2Socks()
+        }
+    }
+
+    private fun stopTun2Socks() {
+        try { TProxyService.TProxyStopService() } catch (_: Exception) {}
+        try { tunPfd?.close() } catch (_: Exception) {}
+        tunPfd = null
     }
 
     override fun onDestroy() {
