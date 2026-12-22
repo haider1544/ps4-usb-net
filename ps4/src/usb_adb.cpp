@@ -289,7 +289,7 @@ bool AdbUsb::connect_device() {
     }
 
     bool sent_sig = false;
-    uint8_t buf[4096];
+    static uint8_t buf[65536];
     for (int tries = 0; tries < 200; ++tries) {
         if (idle_) idle_();
         uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;

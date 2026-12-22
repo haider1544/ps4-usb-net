@@ -68,6 +68,7 @@ static bool dns_udp_query(const char* host, const char* dns_ip, uint32_t* out_ip
     dst.sin_addr.s_addr = ::inet_addr(dns_ip);
     if (::sendto(s, q, pos, 0, (struct sockaddr*)&dst, sizeof(dst)) < 0) { ::close(s); return false; }
     uint8_t r[512];
+    struct pollfd dpfd{s, POLLIN, 0}; if (::poll(&dpfd, 1, 250) <= 0) { ::close(s); return false; }
     ssize_t n = ::recvfrom(s, r, sizeof(r), 0, nullptr, nullptr);
     ::close(s);
     if (n < 12) return false;
