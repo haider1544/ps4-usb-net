@@ -82,6 +82,7 @@ static void handshake(Cli& c, uint64_t& txb) {
 void Server::poll(int timeout_ms) {
     if (listen_fd_ < 0) return;
     for (int k = 0; k < 4; ++k) {
+        struct pollfd spfd{listen_fd_, POLLIN, 0}; if (::poll(&spfd, 1, 0) <= 0 || !(spfd.revents & POLLIN)) break;
         int cfd = ::accept(listen_fd_, nullptr, nullptr); if (cfd < 0) break;
         tune(cfd); g_c.push_back(Cli{cfd,-1,St::GREET,{},{},{}}); total_conns_++;
     }

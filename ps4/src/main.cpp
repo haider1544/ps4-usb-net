@@ -10,6 +10,7 @@
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
+#include <poll.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -71,6 +72,7 @@ static void init_http_status() {
 static void poll_http_status() {
     if (g_http_fd < 0) return;
     for (int i = 0; i < 4; ++i) {
+        struct pollfd hpfd{g_http_fd, POLLIN, 0}; if (::poll(&hpfd, 1, 0) <= 0 || !(hpfd.revents & POLLIN)) break;
         int c = ::accept(g_http_fd, nullptr, nullptr);
         if (c < 0) break;
         char req[256];
