@@ -171,7 +171,7 @@ struct Relay::Impl {
                 ::close(rfd); uint8_t r[10] = {5, 5, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10); close_chan(c); return;
             }
             c.rfd = rfd; c.conn_ok = (rc == 0); c.st = St::RELAY;
-            if (total <= 10 || (total % 25) == 0) app_log::log("[s5] -> %s", label);
+            app_log::log("[s5] -> %s", label);
             uint8_t r[10] = {5, 0, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10);
             if (!c.in.empty()) { c.c2r.insert(c.c2r.end(), c.in.begin(), c.in.end()); c.in.clear(); }
         }
