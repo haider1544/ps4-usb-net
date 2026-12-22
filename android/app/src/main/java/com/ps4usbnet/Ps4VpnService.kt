@@ -3,6 +3,7 @@ package com.ps4usbnet
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
+import android.os.PowerManager
 import android.net.VpnService
 import androidx.core.app.NotificationCompat
 import java.io.DataInputStream
@@ -63,6 +64,7 @@ class Ps4VpnService : VpnService() {
     @Volatile private var usbSocket: Socket? = null
     @Volatile private var usbOut: OutputStream? = null
     private val usbWriteLock = Any()
+    private var wakeLock: PowerManager.WakeLock? = null
     private val firstTx = AtomicBoolean(false)
     private val firstRx = AtomicBoolean(false)
 
@@ -78,6 +80,7 @@ class Ps4VpnService : VpnService() {
             TunnelStats.state = "Listening on 127.0.0.1:$PORT"
             TunnelStats.log("Starting USB SOCKS5 bridge...")
             startForegroundNotif()
+            try { wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PS4UsbNet:Bridge").apply { setReferenceCounted(false); acquire(10 * 60 * 60 * 1000L) } } catch (_: Exception) {}
             startServers()
         }
         return START_STICKY
@@ -104,10 +107,17 @@ class Ps4VpnService : VpnService() {
             ((len ushr 8) and 0xFF).toByte(),
             (len and 0xFF).toByte()
         )
-        synchronized(usbWriteLock) {
-            out.write(hdr)
-            if (len > 0 && data != null) out.write(data, 0, len)
-            out.flush()
+        try {
+            synchronized(usbWriteLock) {
+                out.write(hdr)
+                if (len > 0 && data != null) out.write(data, 0, len)
+                out.flush()
+            }
+        } catch (e: Exception) {
+            TunnelStats.log("USB TX err, resetting: ${e.message}")
+            usbOut = null
+            try { usbSocket?.close() } catch (_: Exception) {}
+            return
         }
         if (cmd == CMD_DATA && len > 0) {
             TunnelStats.txBytes.addAndGet(len.toLong())
@@ -240,6 +250,8 @@ class Ps4VpnService : VpnService() {
         try { usbSocket?.close() } catch (_: Exception) {}
         try { usbServer?.close() } catch (_: Exception) {}
         try { socksServer?.close() } catch (_: Exception) {}
+        try { wakeLock?.release() } catch (_: Exception) {}
+        wakeLock = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
