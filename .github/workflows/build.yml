@@ -59,9 +59,11 @@ jobs:
         with:
           gradle-version: "8.7"
       - name: Download hev-socks5-tunnel AAR
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p android/app/libs
-          AAR_URL=$(python3 -c 'import json,urllib.request; r=json.loads(urllib.request.urlopen("https://api.github.com/repos/heiher/hev-socks5-tunnel/releases/latest").read()); a=[x["browser_download_url"] for x in r["assets"] if x["name"].endswith(".aar")]; print(a[0] if a else "")')
+          AAR_URL=$(gh release view --repo heiher/hev-socks5-tunnel --json assets --jq '.assets[] | select(.name | endswith(".aar")) | .url' | head -n 1)
           echo "AAR_URL=$AAR_URL"
           test -n "$AAR_URL"
           curl -fsSL -o android/app/libs/hev-socks5-tunnel.aar "$AAR_URL"
