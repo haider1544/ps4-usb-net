@@ -355,7 +355,7 @@ int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
         uint64_t now = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
         if (now - last_wrte_ms_ >= 10) { retries_++; peer_ready_ = true; flush_tx(); }
     }
-    if (!got) return 0;
+    if (!got) return (last_rrc_ == -2145124346 || last_rrc_ == -2145124348) ? -1 : 0;
     if (cmd == A_OKAY && a1 == local_id_) {
         okay_rx_++;
         if (!tunnel_open_) app_log::log("[adb] Tunnel OPEN (remote_id=%u)", a0);
