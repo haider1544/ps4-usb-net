@@ -158,6 +158,13 @@ struct Relay::Impl {
                 uint8_t r[10] = {5, 8, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10); close_chan(c); return;
             }
             c.in.erase(c.in.begin(), c.in.begin() + need);
+            {
+                uint32_t iph = ntohl(dst.sin_addr.s_addr);
+                uint8_t o0 = (uint8_t)(iph >> 24), o1 = (uint8_t)((iph >> 16) & 0xFF);
+                if (o0 == 10 || o0 == 127 || (o0 == 198 && (o1 == 18 || o1 == 19)) || (o0 == 100 && o1 >= 64 && o1 <= 127)) {
+                    uint8_t r[10] = {5, 5, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10); close_chan(c); return;
+                }
+            }
             int rfd = ::socket(AF_INET, SOCK_STREAM, 0); if (rfd < 0) { close_chan(c); return; }
             tune(rfd);
             int rc = ::connect(rfd, (struct sockaddr*)&dst, sizeof(dst));
