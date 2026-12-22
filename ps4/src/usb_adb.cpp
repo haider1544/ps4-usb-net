@@ -351,7 +351,7 @@ int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
     if (tunnel_open_ && !peer_ready_ && !tx_queue_.empty()) {
         struct timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t now = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
-        if (now - last_wrte_ms_ >= 50) { retries_++; peer_ready_ = true; flush_tx(); }
+        if (now - last_wrte_ms_ >= 10) { retries_++; peer_ready_ = true; flush_tx(); }
     }
     if (!got) return 0;
     if (cmd == A_OKAY && a1 == local_id_) {

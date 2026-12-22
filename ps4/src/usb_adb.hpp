@@ -22,7 +22,7 @@ public:
     void disconnect();
     void set_idle(void (*f)()) { idle_ = f; }
     bool is_tunnel_open() const { return tunnel_open_; }
-    bool tx_busy() const { return tx_queue_.size() >= 64; }
+    bool tx_busy() const { return tx_queue_.size() >= 256; }
     size_t tx_queue_len() const { return tx_queue_.size(); }
     bool is_peer_ready() const { return peer_ready_; }
     uint32_t okay_rx() const { return okay_rx_; }
