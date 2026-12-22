@@ -92,12 +92,7 @@ static bool resolve_host(const char* host, uint32_t* out_ip) {
     if (::inet_pton(AF_INET, host, &ina) == 1) { *out_ip = ina.s_addr; return true; }
     for (const auto& e : g_dns_cache) if (std::strcmp(e.host, host) == 0) { *out_ip = e.ip; return true; }
     bool ok = dns_udp_query(host, "1.1.1.1", out_ip) || dns_udp_query(host, "8.8.8.8", out_ip);
-    if (!ok) {
-        struct addrinfo h{}, *res = nullptr; h.ai_family = AF_INET; h.ai_socktype = SOCK_STREAM;
-        if (::getaddrinfo(host, nullptr, &h, &res) == 0 && res) {
-            *out_ip = ((struct sockaddr_in*)res->ai_addr)->sin_addr.s_addr; ::freeaddrinfo(res); ok = true;
-        }
-    }
+    // skip slow getaddrinfo fallback on PS4
     if (ok && std::strlen(host) < 127) {
         if (g_dns_cache.size() >= 128) g_dns_cache.erase(g_dns_cache.begin());
         DnsEntry e{}; std::strncpy(e.host, host, 127); e.ip = *out_ip; g_dns_cache.push_back(e);
@@ -238,9 +233,12 @@ void Relay::poll(int timeout_ms, bool allow_read) {
                 }
             }
             if (c.st == St::RELAY && c.conn_ok && allow_read && (rev & (POLLIN | POLLHUP))) {
-                ssize_t n = ::recv(c.rfd, tmp, sizeof(tmp), MSG_DONTWAIT);
-                if (n > 0) impl_->send_frame(c.id, CMD_DATA, tmp, (uint16_t)n);
-                else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOTCONN && errno != EINPROGRESS)) impl_->close_chan(c);
+                for (int r = 0; r < 4; ++r) {
+                    ssize_t n = ::recv(c.rfd, tmp, sizeof(tmp), MSG_DONTWAIT);
+                    if (n > 0) { impl_->send_frame(c.id, CMD_DATA, tmp, (uint16_t)n); if ((size_t)n < sizeof(tmp)) break; }
+                    else if (n == 0) { impl_->close_chan(c); break; }
+                    else { if (errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOTCONN && errno != EINPROGRESS) impl_->close_chan(c); break; }
+                }
             }
         }
     }
