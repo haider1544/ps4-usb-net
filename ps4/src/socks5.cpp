@@ -43,7 +43,7 @@ static bool s_nb(int fd, std::vector<uint8_t>& b, uint64_t& cnt) {
     while (!b.empty()) {
         ssize_t n = ::send(fd, b.data(), b.size(), MSG_DONTWAIT);
         if (n > 0) { cnt += n; b.erase(b.begin(), b.begin() + n); }
-        else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return true;
+        else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOTCONN || errno == EINPROGRESS || errno == EALREADY)) return true;
         else return false;
     }
     return true;

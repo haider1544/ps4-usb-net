@@ -113,14 +113,14 @@ void Relay::poll(int timeout_ms, bool allow_read) {
             while (!c.to_s5.empty()) {
                 ssize_t n = ::send(c.fd, c.to_s5.data(), c.to_s5.size(), MSG_DONTWAIT);
                 if (n > 0) c.to_s5.erase(c.to_s5.begin(), c.to_s5.begin() + n);
-                else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+                else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOTCONN || errno == EINPROGRESS || errno == EALREADY)) break;
                 else { c.closed = true; impl_->send_frame(c.id, CMD_CLOSE, nullptr, 0); break; }
             }
         }
-        if (!c.closed && allow_read && (rev & (POLLIN | POLLERR | POLLHUP))) {
+        if (!c.closed && allow_read && (rev & (POLLIN | POLLHUP))) {
             ssize_t n = ::recv(c.fd, tmp, sizeof(tmp), MSG_DONTWAIT);
             if (n > 0) impl_->send_frame(c.id, CMD_DATA, tmp, (uint16_t)n);
-            else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) { c.closed = true; impl_->send_frame(c.id, CMD_CLOSE, nullptr, 0); }
+            else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOTCONN && errno != EINPROGRESS)) { c.closed = true; impl_->send_frame(c.id, CMD_CLOSE, nullptr, 0); }
         }
     }
     for (int i = (int)impl_->chans.size() - 1; i >= 0; --i) {
