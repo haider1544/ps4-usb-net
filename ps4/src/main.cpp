@@ -107,7 +107,6 @@ int main() {
     g_screen.init();
     app_log::log("PS4 USB Net build #%d starting...", updater::kCurrentBuild);
     init_http_status();
-    g_socks5.start(1080);
     int g_avail_build = -1;
             if (false && updater::init()) {
         int lat = updater::check_latest_build();
@@ -137,6 +136,7 @@ int main() {
                 maybe_redraw("USB INIT ERROR", nullptr); usleep(100000); }
     }
 
+    g_socks5.start(1080);
     maybe_redraw("2:INIT_OK", nullptr);
     AppCtx ctx{&adb, {}, nullptr, 0, 0};
     mux_relay::Relay relay(on_relay_to_phone, &ctx);
