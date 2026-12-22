@@ -41,7 +41,7 @@ static uint64_t now_ms() {
 
 static void maybe_redraw(const char* status, const AppCtx* ctx) {
     uint64_t t = now_ms();
-    if (app_log::seq() != g_last_seq || (t - g_last_draw_ms >= 500)) {
+    if (t - g_last_draw_ms >= 500) {
         g_last_seq = app_log::seq();
         g_last_draw_ms = t;
         g_screen.render(status, ctx ? ctx->rx_bytes : 0, ctx ? ctx->tx_bytes : 0, app_log::buffer());

@@ -323,8 +323,8 @@ bool AdbUsb::open_tunnel(const char* service) {
 void AdbUsb::flush_tx() {
     if (!tunnel_open_ || !peer_ready_ || tx_queue_.empty()) return;
     std::vector<uint8_t> batch;
-    batch.reserve(16384);
-    while (!tx_queue_.empty() && batch.size() + tx_queue_.front().size() <= 16384) {
+    batch.reserve(65536);
+    while (!tx_queue_.empty() && batch.size() + tx_queue_.front().size() <= 65536) {
         const auto& pkt = tx_queue_.front();
         batch.insert(batch.end(), pkt.begin(), pkt.end());
         tx_queue_.pop_front();

@@ -222,7 +222,7 @@ void Relay::poll(int timeout_ms, bool allow_read) {
     if (fds.empty()) { if (timeout_ms > 0) usleep((useconds_t)timeout_ms * 1000); }
     else {
         ::poll(fds.data(), (nfds_t)fds.size(), timeout_ms);
-        uint8_t tmp[4096];
+        uint8_t tmp[16384];
         for (size_t k = 0; k < fds.size(); ++k) {
             auto& c = impl_->chans[idxs[k]]; short rev = fds[k].revents;
             if (!c.conn_ok && (rev & (POLLOUT | POLLERR | POLLHUP))) {
