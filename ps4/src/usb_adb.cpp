@@ -197,6 +197,7 @@ bool AdbUsb::send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void*
     int32_t xfer = 0;
     auto* h = static_cast<usbd_device_handle*>(dev_handle_);
     int32_t rc = fn_BulkTransfer(h, ep_out_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, 2000);
+    if (rc == -2145124346 || rc == -2145124348) { tunnel_open_ = false; peer_ready_ = false; return false; }
     if (rc != 0 || xfer != sizeof(msg)) { app_log::log("[adb] tx hdr err rc=%d x=%d", rc, xfer); return false; }
     if (len > 0) {
         rc = fn_BulkTransfer(h, ep_out_, const_cast<uint8_t*>(static_cast<const uint8_t*>(data)), static_cast<int32_t>(len), &xfer, 2000);
@@ -212,7 +213,8 @@ bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t*
     auto* h = static_cast<usbd_device_handle*>(dev_handle_);
     int32_t rrc = fn_BulkTransfer(h, ep_in_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, static_cast<uint32_t>(timeout_ms));
     last_rrc_ = rrc;
-    if (rrc != 0 || xfer != sizeof(msg)) { if (rrc != -7 && rrc != -110 && rrc != -2145124345 && rrc != 0) app_log::log("[adb] rx rc=%d x=%d", rrc, xfer); return false; }
+    if (rrc != 0 || xfer != sizeof(msg)) { if (rrc == -2145124346 || rrc == -2145124348) { tunnel_open_ = false; peer_ready_ = false; return false; }
+    if (rrc != -7 && rrc != -110 && rrc != -2145124345 && rrc != 0) app_log::log("[adb] rx rc=%d x=%d", rrc, xfer); return false; }
     if (msg.magic != (msg.command ^ 0xFFFFFFFFu)) { app_log::log("[adb] bad magic %08x", msg.command); return false; }
     if (msg.data_length > max_len) { app_log::log("[adb] too big %u", msg.data_length); return false; }
     uint32_t got = 0;
