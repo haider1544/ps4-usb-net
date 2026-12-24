@@ -191,6 +191,7 @@ void AdbUsb::disconnect() {
     tunnel_open_ = false;
     peer_ready_ = false;
     io_failed_ = false;
+    rx_header_bytes_ = 0;
     tx_queue_.clear();
     if (dev_handle_) {
         auto* h = static_cast<usbd_device_handle*>(dev_handle_);
@@ -219,24 +220,34 @@ bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t*
     AdbMsg msg{};
     int32_t xfer = 0;
     auto* h = static_cast<usbd_device_handle*>(dev_handle_);
-    int32_t rrc = fn_BulkTransfer(h, ep_in_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, static_cast<uint32_t>(timeout_ms));
+    uint32_t remaining = sizeof(msg) - rx_header_bytes_;
+    int32_t rrc = fn_BulkTransfer(h, ep_in_, rx_header_ + rx_header_bytes_, static_cast<int32_t>(remaining), &xfer, static_cast<uint32_t>(timeout_ms));
     last_rrc_ = rrc;
-    if (rrc != 0 || xfer != sizeof(msg)) {
-        if (rrc == -2145124346 || rrc == -2145124348) {
-            last_error_code_ = rrc;
-            app_log::log("[adb] rx device error rc=%d", rrc);
-            tunnel_open_ = false;
-            peer_ready_ = false;
-            io_failed_ = true;
-            return false;
-        }
-        if (xfer != 0 || (rrc != 0 && rrc != -7 && rrc != -110 && rrc != -2145124345)) {
-            last_error_code_ = rrc != 0 ? rrc : ADB_ERR_RX_HEADER_SHORT;
-            io_failed_ = true;
-        }
+    if (xfer < 0 || static_cast<uint32_t>(xfer) > remaining) {
+        last_error_code_ = ADB_ERR_RX_HEADER_SHORT;
+        io_failed_ = true;
+        return false;
+    }
+    rx_header_bytes_ += static_cast<uint32_t>(xfer);
+    if (rrc == -2145124346 || rrc == -2145124348) {
+        last_error_code_ = rrc;
+        rx_header_bytes_ = 0;
+        app_log::log("[adb] rx device error rc=%d", rrc);
+        tunnel_open_ = false;
+        peer_ready_ = false;
+        io_failed_ = true;
+        return false;
+    }
+    if (rrc != 0 && rrc != -7 && rrc != -110 && rrc != -2145124345) {
+        last_error_code_ = rrc;
+        io_failed_ = true;
+    }
+    if (io_failed_ || rx_header_bytes_ < sizeof(msg)) {
         if (rrc != -7 && rrc != -110 && rrc != -2145124345 && rrc != 0) app_log::log("[adb] rx rc=%d x=%d", rrc, xfer);
         return false;
     }
+    std::memcpy(&msg, rx_header_, sizeof(msg));
+    rx_header_bytes_ = 0;
     if (msg.magic != (msg.command ^ 0xFFFFFFFFu)) { last_error_code_ = ADB_ERR_BAD_MAGIC; app_log::log("[adb] bad magic %08x", msg.command); io_failed_ = true; return false; }
     if (msg.data_length > max_len) { last_error_code_ = ADB_ERR_RX_TOO_BIG; app_log::log("[adb] too big %u", msg.data_length); io_failed_ = true; return false; }
     uint32_t got = 0;
@@ -345,6 +356,7 @@ bool AdbUsb::open_tunnel(const char* service) {
     peer_ready_ = false;
     io_failed_ = false;
     last_error_code_ = 0;
+    rx_header_bytes_ = 0;
     tx_queue_.clear();
     return send_packet(A_OPEN, local_id_, 0, service, static_cast<uint32_t>(std::strlen(service) + 1));
 }

@@ -64,6 +64,7 @@ class Ps4VpnService : VpnService() {
     private val running = AtomicBoolean(false)
     private val nextChanId = AtomicInteger(1)
     private val channels = ConcurrentHashMap<Int, Socket>()
+    private val usbSessionLock = Any()
     private var usbServer: ServerSocket? = null
     private var socksServer: ServerSocket? = null
     private var tunPfd: ParcelFileDescriptor? = null
@@ -105,21 +106,33 @@ class Ps4VpnService : VpnService() {
         startForeground(1, notif)
     }
 
-    private fun sendFrame(chanId: Int, cmd: Int, data: ByteArray? = null, len: Int = 0) {
-        if (usbOut == null || !running.get()) return
-        val pkt = ByteArray(5 + len)
-        pkt[0] = ((chanId ushr 8) and 0xFF).toByte()
-        pkt[1] = (chanId and 0xFF).toByte()
-        pkt[2] = cmd.toByte()
-        pkt[3] = ((len ushr 8) and 0xFF).toByte()
-        pkt[4] = (len and 0xFF).toByte()
-        if (len > 0 && data != null) System.arraycopy(data, 0, pkt, 5, len)
-        if (!txQueue.offer(pkt)) return
-        if (cmd == CMD_DATA && len > 0) {
-            TunnelStats.txBytes.addAndGet(len.toLong())
-            TunnelStats.txPkts.incrementAndGet()
-            if (firstTx.compareAndSet(false, true)) TunnelStats.log("First USB TX: $len B")
+    private fun sendFrame(chanId: Int, cmd: Int, session: Socket, data: ByteArray? = null, len: Int = 0) {
+        synchronized(usbSessionLock) {
+            if (usbSocket !== session || usbOut == null || !running.get()) return
+            val pkt = ByteArray(5 + len)
+            pkt[0] = ((chanId ushr 8) and 0xFF).toByte()
+            pkt[1] = (chanId and 0xFF).toByte()
+            pkt[2] = cmd.toByte()
+            pkt[3] = ((len ushr 8) and 0xFF).toByte()
+            pkt[4] = (len and 0xFF).toByte()
+            if (len > 0 && data != null) System.arraycopy(data, 0, pkt, 5, len)
+            if (!txQueue.offer(pkt)) return
+            if (cmd == CMD_DATA && len > 0) {
+                TunnelStats.txBytes.addAndGet(len.toLong())
+                TunnelStats.txPkts.incrementAndGet()
+                if (firstTx.compareAndSet(false, true)) TunnelStats.log("First USB TX: $len B")
+            }
         }
+    }
+
+    private fun resetUsbSession(session: Socket?): Boolean = synchronized(usbSessionLock) {
+        if (session != null && usbSocket !== session) return@synchronized false
+        usbOut = null
+        usbSocket = null
+        txQueue.clear()
+        channels.values.forEach { try { it.close() } catch (_: Exception) {} }
+        channels.clear()
+        true
     }
 
     private fun startServers() {
@@ -133,11 +146,16 @@ class Ps4VpnService : VpnService() {
                 while (running.get()) {
                     val c = usbServer?.accept() ?: break
                     c.tcpNoDelay = true
-                    usbSocket = c
-                    usbOut = c.getOutputStream()
+                    val out = c.getOutputStream()
+                    synchronized(usbSessionLock) {
+                        channels.values.forEach { try { it.close() } catch (_: Exception) {} }
+                        channels.clear()
+                        txQueue.clear()
+                        usbSocket = c
+                        usbOut = out
+                    }
                     TunnelStats.state = "Connected (SOCKS5 :$SOCKS_PORT)"
                     TunnelStats.log("PS4 connected from ${c.remoteSocketAddress}")
-                    txQueue.clear()
                     val writer = Thread {
                         try {
                             val out = c.getOutputStream()
@@ -207,7 +225,7 @@ class Ps4VpnService : VpnService() {
                                 if (firstRx.compareAndSet(false, true)) TunnelStats.log("First USB RX: $len B")
                             } catch (_: Exception) {
                                 channels.remove(chanId)?.close()
-                                try { sendFrame(chanId, CMD_CLOSE) } catch (_: Exception) {}
+                                try { sendFrame(chanId, CMD_CLOSE, sock) } catch (_: Exception) {}
                             }
                         }
                     }
@@ -217,13 +235,9 @@ class Ps4VpnService : VpnService() {
         } catch (e: Exception) {
             if (running.get()) TunnelStats.log("PS4 RX end: ${e.message}")
         } finally {
-            usbOut = null
-            usbSocket = null
-            channels.values.forEach { try { it.close() } catch (_: Exception) {} }
-            txQueue.clear()
-        channels.clear()
+            val reset = resetUsbSession(sock)
             try { sock.close() } catch (_: Exception) {}
-            if (running.get()) {
+            if (running.get() && reset) {
                 TunnelStats.state = "Listening on 127.0.0.1:$PORT"
                 TunnelStats.log("PS4 disconnected, waiting...")
             }
@@ -231,23 +245,38 @@ class Ps4VpnService : VpnService() {
     }
 
     private fun handleLocalClient(local: Socket) {
+        val session = usbSocket
+        if (session == null) {
+            local.close()
+            return
+        }
         var id = nextChanId.getAndIncrement() and 0xFFFF
         if (id == 0) id = nextChanId.getAndIncrement() and 0xFFFF
-        channels[id] = local
+        val registered = synchronized(usbSessionLock) {
+            if (usbSocket !== session || !running.get()) false
+            else {
+                channels[id] = local
+                true
+            }
+        }
+        if (!registered) {
+            local.close()
+            return
+        }
         Thread {
             val buf = ByteArray(4096)
             try {
-                sendFrame(id, CMD_OPEN)
+                sendFrame(id, CMD_OPEN, session)
                 val lin = local.getInputStream()
-                while (running.get() && usbOut != null) {
+                while (running.get() && usbSocket === session) {
                     val n = lin.read(buf)
                     if (n <= 0) break
-                    sendFrame(id, CMD_DATA, buf, n)
+                    sendFrame(id, CMD_DATA, session, buf, n)
                 }
             } catch (_: Exception) {
             } finally {
-                channels.remove(id)
-                try { sendFrame(id, CMD_CLOSE) } catch (_: Exception) {}
+                channels.remove(id, local)
+                try { sendFrame(id, CMD_CLOSE, session) } catch (_: Exception) {}
                 try { local.close() } catch (_: Exception) {}
             }
         }.start()
@@ -259,9 +288,9 @@ class Ps4VpnService : VpnService() {
         TunnelStats.running = false
         TunnelStats.state = "Stopped"
         TunnelStats.log("Bridge stopped")
-        channels.values.forEach { try { it.close() } catch (_: Exception) {} }
-        channels.clear()
-        try { usbSocket?.close() } catch (_: Exception) {}
+        val session = usbSocket
+        resetUsbSession(session)
+        try { session?.close() } catch (_: Exception) {}
         try { usbServer?.close() } catch (_: Exception) {}
         try { socksServer?.close() } catch (_: Exception) {}
         try { wakeLock?.release() } catch (_: Exception) {}
