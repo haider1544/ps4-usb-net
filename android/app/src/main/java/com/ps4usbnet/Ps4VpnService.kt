@@ -306,7 +306,7 @@ class Ps4VpnService : VpnService() {
                 .addAddress("198.18.0.1", 30)
                 .addRoute("0.0.0.0", 0)
                 .addDnsServer("198.18.0.2")
-                .addDisallowedApplication(packageName)
+                .addAllowedApplication("com.android.chrome")
                 .establish()
             if (pfd == null) {
                 TunnelStats.log("VPN establish returned null (allow VPN permission)")
