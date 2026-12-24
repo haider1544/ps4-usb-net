@@ -214,6 +214,11 @@ bool AdbUsb::send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void*
     int32_t xfer = 0;
     auto* h = static_cast<usbd_device_handle*>(dev_handle_);
     int32_t rc = fn_BulkTransfer(h, ep_out_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, 2000);
+    if (cmd == A_WRTE && rc == ADB_USB_ERROR_TIMEOUT && xfer == 0) {
+        last_error_code_ = rc;
+        app_log::log("[adb] tx WRTE header idle timeout; packet remains queued");
+        return false;
+    }
     if (rc == ADB_USB_ERROR_IO || rc == ADB_USB_ERROR_NO_DEVICE) { last_error_code_ = rc; app_log::log("[adb] tx device error rc=%d", rc); tunnel_open_ = false; peer_ready_ = false; io_failed_ = true; return false; }
     if (rc != 0 || xfer != sizeof(msg)) { last_error_code_ = rc != 0 ? rc : ADB_ERR_TX_HEADER_SHORT; app_log::log("[adb] tx hdr err rc=%d x=%d", rc, xfer); io_failed_ = true; tunnel_open_ = false; peer_ready_ = false; return false; }
     if (len > 0) {
@@ -382,6 +387,7 @@ bool AdbUsb::open_tunnel(const char* service) {
     io_failed_ = false;
     last_error_code_ = 0;
     rx_header_bytes_ = 0;
+    last_wrte_ms_ = 0;
     tx_queue_.clear();
     return send_packet(A_OPEN, local_id_, 0, service, static_cast<uint32_t>(std::strlen(service) + 1));
 }
@@ -419,9 +425,15 @@ int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
     if (tunnel_open_ && !peer_ready_) {
         struct timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t now = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
-        if (now - last_wrte_ms_ >= 10000 && (!got || cmd != A_OKAY || a1 != local_id_)) {
+        bool matching_ack = got && cmd == A_OKAY && a1 == local_id_;
+        if (!matching_ack && !tx_queue_.empty() && last_wrte_ms_ == 0) {
+            app_log::log("[adb] ready=0 with q=%zu but no WRTE is awaiting ACK; restoring peer readiness", tx_queue_.size());
+            peer_ready_ = true;
+            flush_tx();
+        } else if (!matching_ack && last_wrte_ms_ != 0 && now - last_wrte_ms_ >= 10000) {
             retries_++;
-            app_log::log("[adb] WRTE ACK delayed; keeping tunnel open");
+            app_log::log("[adb] ready=0 with q=%zu; WRTE ACK pending age=%llums last_cmd=%08x rrc=%d",
+                         tx_queue_.size(), static_cast<unsigned long long>(now - last_wrte_ms_), got ? cmd : last_cmd_, last_rrc_);
             last_wrte_ms_ = now;
         }
     }
@@ -432,6 +444,7 @@ int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
         remote_id_ = a0;
         tunnel_open_ = true;
         peer_ready_ = true;
+        last_wrte_ms_ = 0;
         flush_tx();
         return 1;
     } else if (cmd == A_WRTE && a1 == local_id_) {
@@ -449,6 +462,10 @@ int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
         peer_ready_ = false;
         tx_queue_.clear();
         return -1;
+    }
+    if (cmd == A_OKAY) {
+        app_log::log("[adb] ignored A_OKAY arg0=%u arg1=%u expected_local=%u ready=%d q=%zu",
+                     a0, a1, local_id_, peer_ready_ ? 1 : 0, tx_queue_.size());
     }
     last_cmd_ = cmd;
     return 1;
