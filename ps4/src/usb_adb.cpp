@@ -81,7 +81,6 @@ static constexpr int32_t ADB_ERR_RX_HEADER_SHORT = -1003;
 static constexpr int32_t ADB_ERR_BAD_MAGIC = -1004;
 static constexpr int32_t ADB_ERR_RX_TOO_BIG = -1005;
 static constexpr int32_t ADB_ERR_RX_PAYLOAD = -1006;
-static constexpr int32_t ADB_ERR_WRTE_ACK_TIMEOUT = -1007;
 
 struct __attribute__((packed)) AdbMsg {
     uint32_t command, arg0, arg1, data_length, data_check, magic;
@@ -417,17 +416,13 @@ int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
     uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
     bool got = recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), timeout_ms);
     if (io_failed_) return -1;
-    if (tunnel_open_ && !peer_ready_ && !tx_queue_.empty()) {
+    if (tunnel_open_ && !peer_ready_) {
         struct timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t now = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
-        if (now - last_wrte_ms_ >= 2000 && (!got || cmd != A_OKAY || a1 != local_id_)) {
+        if (now - last_wrte_ms_ >= 10000 && (!got || cmd != A_OKAY || a1 != local_id_)) {
             retries_++;
-            app_log::log("[adb] WRTE ack timeout; restarting tunnel");
-            last_error_code_ = ADB_ERR_WRTE_ACK_TIMEOUT;
-            io_failed_ = true;
-            tunnel_open_ = false;
-            peer_ready_ = false;
-            return -1;
+            app_log::log("[adb] WRTE ACK delayed; keeping tunnel open");
+            last_wrte_ms_ = now;
         }
     }
     if (!got) return 0;
