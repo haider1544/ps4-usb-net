@@ -77,8 +77,33 @@ static void poll_http_status() {
         if (c < 0) break;
         char req[256];
         (void)::recv(c, req, sizeof(req), MSG_DONTWAIT);
-        std::string body = app_log::buffer();
-        if (g_ctx_ptr) { uint32_t utx=0,urx=0,syn=0,est=0,rst=0,td=0; if (g_ctx_ptr->relay) { est = (uint32_t)g_ctx_ptr->relay->active_chans(); syn = g_ctx_ptr->relay->total_chans(); } char sb[220]; std::snprintf(sb, sizeof(sb), "\n--- LIVE v28 ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d okay=%u wtx=%u wrx=%u rtry=%u loop_ms=%llu loops=%llu rrc=%d\nutx=%u urx=%u syn=%u est=%u rst=%u tdata=%u\n", (unsigned long long)g_ctx_ptr->rx_bytes, (unsigned long long)g_ctx_ptr->tx_bytes, g_ctx_ptr->adb->is_tunnel_open()?1:0, g_ctx_ptr->adb->tx_queue_len(), g_ctx_ptr->adb->is_peer_ready()?1:0, g_ctx_ptr->adb->okay_rx(), g_ctx_ptr->adb->wrte_tx(), g_ctx_ptr->adb->wrte_rx(), g_ctx_ptr->adb->retries(), (unsigned long long)g_loop_ms, (unsigned long long)g_loops, g_ctx_ptr->adb->last_rrc(), utx, urx, syn, est, rst, td); body += sb; }
+        std::string body = app_log::last_lines(40);
+        const auto& timing = app_log::timings();
+        char sb[1024];
+        if (g_ctx_ptr) {
+            unsigned int active = g_ctx_ptr->relay ? static_cast<unsigned int>(g_ctx_ptr->relay->active_chans()) : 0;
+            unsigned int total = g_ctx_ptr->relay ? g_ctx_ptr->relay->total_chans() : 0;
+            int size = std::snprintf(sb, sizeof(sb),
+                "\n--- LIVE timings ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d okay=%u wtx=%u wrx=%u rtry=%u loop_ms=%llu loops=%llu rrc=%d S5=%u/%u current_stage=%s last_stage=%s last_slow=%s/%llums detail=%s\n"
+                "usb_poll_ms=%llu/%llu usb_send_ms=%llu/%llu mux_step_ms=%llu/%llu dns_ms=%llu/%llu connect_ms=%llu/%llu ui_ms=%llu/%llu http_ms=%llu/%llu\n",
+                static_cast<unsigned long long>(g_ctx_ptr->rx_bytes), static_cast<unsigned long long>(g_ctx_ptr->tx_bytes),
+                g_ctx_ptr->adb->is_tunnel_open() ? 1 : 0, g_ctx_ptr->adb->tx_queue_len(),
+                g_ctx_ptr->adb->is_peer_ready() ? 1 : 0, g_ctx_ptr->adb->okay_rx(), g_ctx_ptr->adb->wrte_tx(),
+                g_ctx_ptr->adb->wrte_rx(), g_ctx_ptr->adb->retries(), static_cast<unsigned long long>(g_loop_ms),
+                static_cast<unsigned long long>(g_loops), g_ctx_ptr->adb->last_rrc(), active, total, timing.current_stage,
+                timing.last_stage, timing.last_slow_stage, static_cast<unsigned long long>(timing.last_slow_ms), timing.last_slow_detail,
+                static_cast<unsigned long long>(timing.usb_poll_last_ms), static_cast<unsigned long long>(timing.usb_poll_max_ms),
+                static_cast<unsigned long long>(timing.usb_send_last_ms), static_cast<unsigned long long>(timing.usb_send_max_ms),
+                static_cast<unsigned long long>(timing.mux_step_last_ms), static_cast<unsigned long long>(timing.mux_step_max_ms),
+                static_cast<unsigned long long>(timing.dns_last_ms), static_cast<unsigned long long>(timing.dns_max_ms),
+                static_cast<unsigned long long>(timing.connect_last_ms), static_cast<unsigned long long>(timing.connect_max_ms),
+                static_cast<unsigned long long>(timing.ui_last_ms), static_cast<unsigned long long>(timing.ui_max_ms),
+                static_cast<unsigned long long>(timing.http_last_ms), static_cast<unsigned long long>(timing.http_max_ms));
+            if (size > 0) body.append(sb, static_cast<size_t>(size) < sizeof(sb) ? static_cast<size_t>(size) : sizeof(sb) - 1);
+        } else {
+            int size = std::snprintf(sb, sizeof(sb), "\n--- LIVE timings ---\nstage=%s\n", timing.current_stage);
+            if (size > 0) body.append(sb, static_cast<size_t>(size));
+        }
         char hdr[256];
         int hlen = std::snprintf(
             hdr, sizeof(hdr),
@@ -167,15 +192,42 @@ int main() {
             bool ok = true; uint64_t last_stat = now_ms(), lrx = 0, ltx = 0;
             while (ok) {
                 g_loops++;
+                app_log::timings().current_stage = "http";
+                uint64_t step_start = now_ms();
                 poll_http_status();
+                app_log::record_timing("http", now_ms() - step_start, "poll_http_status");
                 if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
                 if (now_ms() - last_stat >= 2000 && (ctx.rx_bytes != lrx || ctx.tx_bytes != ltx)) { last_stat = now_ms(); lrx = ctx.rx_bytes; ltx = ctx.tx_bytes; app_log::log("[stat] rx=%llu tx=%llu q=%zu ready=%d", (unsigned long long)lrx, (unsigned long long)ltx, adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); }
-                char st[96]; std::snprintf(st, sizeof(st), "%s S5:%zu/%u Q:%zu R:%d", adb.is_tunnel_open() ? "OPEN" : "ADB", relay.active_chans(), relay.total_chans(), adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0); maybe_redraw(st, &ctx);
-                uint64_t t0 = now_ms();
+                char st[96]; std::snprintf(st, sizeof(st), "%s S5:%zu/%u Q:%zu R:%d", adb.is_tunnel_open() ? "OPEN" : "ADB", relay.active_chans(), relay.total_chans(), adb.tx_queue_len(), adb.is_peer_ready() ? 1 : 0);
+                app_log::timings().current_stage = "ui";
+                step_start = now_ms();
+                maybe_redraw(st, &ctx);
+                app_log::record_timing("ui", now_ms() - step_start, "maybe_redraw");
+                app_log::timings().current_stage = "usb_poll";
+                step_start = now_ms();
                 int pr = adb.poll_usb(on_usb_data, &ctx, 5);
-                g_loop_ms = now_ms() - t0;
+                g_loop_ms = now_ms() - step_start;
+                app_log::record_timing("usb_poll", g_loop_ms, pr < 0 ? "poll_usb error" : "poll_usb");
                 if (pr < 0) { ok = false; }
-                if (ok) { g_socks5.poll(0); relay.poll(2, !adb.tx_busy()); adb.flush_tx(); g_socks5.poll(0); adb.flush_tx(); }
+                if (ok) {
+                    app_log::timings().current_stage = "mux_step";
+                    step_start = now_ms();
+                    g_socks5.poll(0);
+                    relay.poll(2, !adb.tx_busy());
+                    app_log::record_timing("mux_step", now_ms() - step_start, "socks5.poll+relay.poll");
+                    app_log::timings().current_stage = "usb_send";
+                    step_start = now_ms();
+                    adb.flush_tx();
+                    app_log::record_timing("usb_send", now_ms() - step_start, "flush_tx");
+                    app_log::timings().current_stage = "mux_step";
+                    step_start = now_ms();
+                    g_socks5.poll(0);
+                    app_log::record_timing("mux_step", now_ms() - step_start, "socks5.poll");
+                    app_log::timings().current_stage = "usb_send";
+                    step_start = now_ms();
+                    adb.flush_tx();
+                    app_log::record_timing("usb_send", now_ms() - step_start, "flush_tx");
+                }
             }
             app_log::log("Tunnel closed, retrying... reason=0x%08x", static_cast<uint32_t>(adb.last_error_code()));
             for (int k = 0; k < 10; ++k) {

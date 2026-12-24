@@ -158,10 +158,16 @@ struct Relay::Impl {
                     uint8_t r[10] = {5, 4, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10); close_chan(c); return;
                 }
                 uint32_t ip = 0;
+                app_log::timings().current_stage = "dns";
+                uint64_t dns_start = app_log::now_ms();
                 if (!resolve_host(host, &ip)) {
+                    app_log::record_timing("dns", app_log::now_ms() - dns_start, host);
+                    app_log::timings().current_stage = "usb_poll";
                     app_log::log("[s5] DNS fail %s", host);
                     uint8_t r[10] = {5, 4, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10); close_chan(c); return;
                 }
+                app_log::record_timing("dns", app_log::now_ms() - dns_start, host);
+                app_log::timings().current_stage = "usb_poll";
                 dst.sin_addr.s_addr = ip;
             } else {
                 uint8_t r[10] = {5, 8, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10); close_chan(c); return;
@@ -183,7 +189,11 @@ struct Relay::Impl {
                 close_chan(c);
                 return;
             }
+            app_log::timings().current_stage = "connect";
+            uint64_t connect_start = app_log::now_ms();
             int rc = ::connect(rfd, (struct sockaddr*)&dst, sizeof(dst));
+            app_log::record_timing("connect", app_log::now_ms() - connect_start, label);
+            app_log::timings().current_stage = "usb_poll";
             if (rc != 0 && errno != EINPROGRESS && errno != EWOULDBLOCK) {
                 app_log::log("[s5] conn fail %s err=%d", label, errno);
                 ::close(rfd); uint8_t r[10] = {5, 5, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10); close_chan(c); return;

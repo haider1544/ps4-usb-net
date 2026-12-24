@@ -70,7 +70,12 @@ static void handshake(Cli& c, uint64_t& txb) {
             char host[256]; if (hl >= sizeof(host)) { c.st = St::CLOSED; return; }
             std::memcpy(host, c.in.data()+5, hl); host[hl] = 0; std::memcpy(&dst.sin_port, c.in.data()+5+hl, 2);
             struct addrinfo h{}, *res = nullptr; h.ai_family = AF_INET; h.ai_socktype = SOCK_STREAM;
-            if (::getaddrinfo(host, nullptr, &h, &res) != 0 || !res) {
+            app_log::timings().current_stage = "dns";
+            uint64_t dns_start = app_log::now_ms();
+            int dns_rc = ::getaddrinfo(host, nullptr, &h, &res);
+            app_log::record_timing("dns", app_log::now_ms() - dns_start, host);
+            app_log::timings().current_stage = "mux_step";
+            if (dns_rc != 0 || !res) {
                 uint8_t r[10]={5,4,0,1,0,0,0,0,0,0}; c.r2c.insert(c.r2c.end(),r,r+10); s_nb(c.cfd,c.r2c,txb); c.st=St::CLOSED; return;
             }
             dst.sin_addr = ((struct sockaddr_in*)res->ai_addr)->sin_addr; ::freeaddrinfo(res);
@@ -81,7 +86,11 @@ static void handshake(Cli& c, uint64_t& txb) {
             if (rfd >= 0) ::close(rfd);
             uint8_t r[10]={5,1,0,1,0,0,0,0,0,0}; c.r2c.insert(c.r2c.end(),r,r+10); s_nb(c.cfd,c.r2c,txb); c.st=St::CLOSED; return;
         }
+        app_log::timings().current_stage = "connect";
+        uint64_t connect_start = app_log::now_ms();
         int rc = ::connect(rfd, (struct sockaddr*)&dst, sizeof(dst));
+        app_log::record_timing("connect", app_log::now_ms() - connect_start, "socks5");
+        app_log::timings().current_stage = "mux_step";
         if (rc != 0 && errno != EINPROGRESS && errno != EWOULDBLOCK && errno != EALREADY) { ::close(rfd); uint8_t r[10]={5,5,0,1,0,0,0,0,0,0}; c.r2c.insert(c.r2c.end(),r,r+10); s_nb(c.cfd,c.r2c,txb); c.st=St::CLOSED; return; }
         c.rfd = rfd;
         if (rc == 0) {
