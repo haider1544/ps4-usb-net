@@ -177,7 +177,7 @@ int main() {
                 if (pr < 0) { ok = false; }
                 if (ok) { g_socks5.poll(0); relay.poll(2, !adb.tx_busy()); adb.flush_tx(); g_socks5.poll(0); adb.flush_tx(); }
             }
-            app_log::log("Tunnel closed, retrying...");
+            app_log::log("Tunnel closed, retrying... reason=0x%08x", static_cast<uint32_t>(adb.last_error_code()));
             for (int k = 0; k < 10; ++k) {
                 poll_http_status();
                 if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
