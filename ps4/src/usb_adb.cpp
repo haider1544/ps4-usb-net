@@ -220,7 +220,7 @@ bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t*
             io_failed_ = true;
             return false;
         }
-        if (xfer != 0 || rrc == 0 || (rrc != -7 && rrc != -110 && rrc != -2145124345)) io_failed_ = true;
+        if (xfer != 0 || (rrc != 0 && rrc != -7 && rrc != -110 && rrc != -2145124345)) io_failed_ = true;
         if (rrc != -7 && rrc != -110 && rrc != -2145124345 && rrc != 0) app_log::log("[adb] rx rc=%d x=%d", rrc, xfer);
         return false;
     }
