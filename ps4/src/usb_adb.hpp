@@ -51,6 +51,8 @@ private:
     uint32_t okay_rx_ = 0, wrte_tx_ = 0, wrte_rx_ = 0, retries_ = 0, last_cmd_ = 0;
     int32_t last_rrc_ = 0;
     int32_t last_error_code_ = 0;
+    uint8_t rx_header_[24] = {};
+    uint32_t rx_header_bytes_ = 0;
     std::deque<std::vector<uint8_t>> tx_queue_;
 };
 
