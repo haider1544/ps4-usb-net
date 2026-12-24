@@ -149,10 +149,10 @@ struct Relay::Impl {
                 char host[256]; if (hl >= sizeof(host)) { close_chan(c); return; }
                 std::memcpy(host, c.in.data() + 5, hl); host[hl] = 0; std::memcpy(&dst.sin_port, c.in.data() + 5 + hl, 2);
                 std::snprintf(label, sizeof(label), "%.96s:%u", host, (unsigned)ntohs(dst.sin_port));
-                size_t hl = strlen(host);
-                if ((hl > 4 && strcmp(host + hl - 4, ".lan") == 0) ||
-                    (hl > 6 && strcmp(host + hl - 6, ".local") == 0) ||
-                    (hl > 9 && strcmp(host + hl - 9, ".internal") == 0)) {
+                size_t hlen = strlen(host);
+                if ((hlen > 4 && strcmp(host + hlen - 4, ".lan") == 0) ||
+                    (hlen > 6 && strcmp(host + hlen - 6, ".local") == 0) ||
+                    (hlen > 9 && strcmp(host + hlen - 9, ".internal") == 0)) {
                     uint8_t r[10] = {5, 4, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10); close_chan(c); return;
                 }
                 uint32_t ip = 0;
