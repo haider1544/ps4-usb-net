@@ -15,6 +15,7 @@ public:
 
     bool init();
     bool connect_device();
+    bool needs_device_reconnect() const;
     bool open_tunnel(const char* service = "tcp:31416");
     bool send_tunnel_data(const uint8_t* data, size_t len);
     void flush_tx();
