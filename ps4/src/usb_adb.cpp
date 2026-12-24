@@ -71,6 +71,7 @@ static constexpr uint32_t A_OPEN = 0x4e45504fu;
 static constexpr uint32_t A_OKAY = 0x59414b4fu;
 static constexpr uint32_t A_CLSE = 0x45534c43u;
 static constexpr uint32_t A_WRTE = 0x45545257u;
+static constexpr int32_t ADB_USB_ERROR_TIMEOUT = -2145124097;
 static constexpr int32_t ADB_ERR_NO_DEVICE = -1000;
 static constexpr int32_t ADB_ERR_TX_HEADER_SHORT = -1001;
 static constexpr int32_t ADB_ERR_TX_PAYLOAD_SHORT = -1002;
@@ -238,12 +239,14 @@ bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t*
         io_failed_ = true;
         return false;
     }
-    if (rrc != 0 && rrc != -7 && rrc != -110 && rrc != -2145124345) {
+    bool idle_timeout = xfer == 0 &&
+        (rrc == 0 || rrc == -7 || rrc == -110 || rrc == -2145124345 || rrc == ADB_USB_ERROR_TIMEOUT);
+    if (!idle_timeout) {
         last_error_code_ = rrc;
         io_failed_ = true;
     }
     if (io_failed_ || rx_header_bytes_ < sizeof(msg)) {
-        if (rrc != -7 && rrc != -110 && rrc != -2145124345 && rrc != 0) app_log::log("[adb] rx rc=%d x=%d", rrc, xfer);
+        if (!idle_timeout) app_log::log("[adb] rx rc=%d x=%d", rrc, xfer);
         return false;
     }
     std::memcpy(&msg, rx_header_, sizeof(msg));
