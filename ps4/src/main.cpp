@@ -85,7 +85,8 @@ static void poll_http_status() {
             unsigned int total = g_ctx_ptr->relay ? g_ctx_ptr->relay->total_chans() : 0;
             int size = std::snprintf(sb, sizeof(sb),
                 "\n--- LIVE timings ---\nrx=%llu tx=%llu open=%d q=%zu ready=%d okay=%u wtx=%u wrx=%u rtry=%u loop_ms=%llu loops=%llu rrc=%d S5=%u/%u current_stage=%s last_stage=%s last_slow=%s/%llums detail=%s\n"
-                "usb_poll_ms=%llu/%llu usb_send_ms=%llu/%llu mux_step_ms=%llu/%llu dns_ms=%llu/%llu connect_ms=%llu/%llu ui_ms=%llu/%llu http_ms=%llu/%llu\n",
+                "usb_poll_ms=%llu/%llu usb_send_ms=%llu/%llu mux_step_ms=%llu/%llu dns_ms=%llu/%llu connect_ms=%llu/%llu ui_ms=%llu/%llu http_ms=%llu/%llu\n"
+                "loop_total_ms=%llu/%llu usb_connect_ms=%llu/%llu tunnel_open_ms=%llu/%llu tv_flip_ms=%llu/%llu\n",
                 static_cast<unsigned long long>(g_ctx_ptr->rx_bytes), static_cast<unsigned long long>(g_ctx_ptr->tx_bytes),
                 g_ctx_ptr->adb->is_tunnel_open() ? 1 : 0, g_ctx_ptr->adb->tx_queue_len(),
                 g_ctx_ptr->adb->is_peer_ready() ? 1 : 0, g_ctx_ptr->adb->okay_rx(), g_ctx_ptr->adb->wrte_tx(),
@@ -98,7 +99,11 @@ static void poll_http_status() {
                 static_cast<unsigned long long>(timing.dns_last_ms), static_cast<unsigned long long>(timing.dns_max_ms),
                 static_cast<unsigned long long>(timing.connect_last_ms), static_cast<unsigned long long>(timing.connect_max_ms),
                 static_cast<unsigned long long>(timing.ui_last_ms), static_cast<unsigned long long>(timing.ui_max_ms),
-                static_cast<unsigned long long>(timing.http_last_ms), static_cast<unsigned long long>(timing.http_max_ms));
+                static_cast<unsigned long long>(timing.http_last_ms), static_cast<unsigned long long>(timing.http_max_ms),
+                static_cast<unsigned long long>(timing.loop_last_ms), static_cast<unsigned long long>(timing.loop_max_ms),
+                static_cast<unsigned long long>(timing.usb_connect_last_ms), static_cast<unsigned long long>(timing.usb_connect_max_ms),
+                static_cast<unsigned long long>(timing.tunnel_open_last_ms), static_cast<unsigned long long>(timing.tunnel_open_max_ms),
+                static_cast<unsigned long long>(timing.tv_flip_last_ms), static_cast<unsigned long long>(timing.tv_flip_max_ms));
             if (size > 0) body.append(sb, static_cast<size_t>(size) < sizeof(sb) ? static_cast<size_t>(size) : sizeof(sb) - 1);
         } else {
             int size = std::snprintf(sb, sizeof(sb), "\n--- LIVE timings ---\nstage=%s\n", timing.current_stage);
@@ -171,12 +176,20 @@ int main() {
     g_ctx_ptr = &ctx;
     adb.set_idle([]{ poll_http_status(); maybe_redraw("CONNECTING ADB", g_ctx_ptr); });
 
+    auto connect_device = [&adb]() {
+        app_log::timings().current_stage = "usb_connect";
+        uint64_t start = now_ms();
+        bool connected = adb.connect_device();
+        app_log::record_timing("usb_connect", now_ms() - start, connected ? "connect_device success" : "connect_device failed");
+        return connected;
+    };
+
     for (;;) {
         app_log::log("Waiting for Android device (USB Debugging ON)...");
         maybe_redraw("3:SEARCH_USB", &ctx);
         app_log::log("[main] 3A:calling connect");
         maybe_redraw("3A:CALL", &ctx);
-        while (!adb.connect_device()) {
+        while (!connect_device()) {
             for (int k = 0; k < 20; ++k) {
                 poll_http_status();
                 if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }
@@ -188,9 +201,13 @@ int main() {
             ctx.rx_buf.clear();
             relay.reset();
             app_log::log("Opening tcp:31416...");
+            app_log::timings().current_stage = "tunnel_open";
+            uint64_t open_start = now_ms();
             adb.open_tunnel("tcp:31416");
+            app_log::record_timing("tunnel_open", now_ms() - open_start, "open_tunnel tcp:31416");
             bool ok = true; uint64_t last_stat = now_ms(), lrx = 0, ltx = 0;
             while (ok) {
+                uint64_t loop_start = now_ms();
                 g_loops++;
                 app_log::timings().current_stage = "http";
                 uint64_t step_start = now_ms();
@@ -228,8 +245,17 @@ int main() {
                     adb.flush_tx();
                     app_log::record_timing("usb_send", now_ms() - step_start, "flush_tx");
                 }
+                app_log::timings().current_stage = "loop_total";
+                app_log::record_timing("loop_total", now_ms() - loop_start, "main loop iteration");
             }
             app_log::log("Tunnel closed, retrying... reason=0x%08x", static_cast<uint32_t>(adb.last_error_code()));
+            if (adb.needs_device_reconnect()) {
+                app_log::log("[main] USB device error; reconnecting ADB device");
+                relay.reset();
+                ctx.rx_buf.clear();
+                adb.disconnect();
+                break;
+            }
             for (int k = 0; k < 10; ++k) {
                 poll_http_status();
                 if (g_avail_build > 0 && updater::is_cross_pressed()) { int tb = g_avail_build; g_avail_build = -1; updater::download_and_install(tb); }

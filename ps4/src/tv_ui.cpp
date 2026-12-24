@@ -1,4 +1,5 @@
 #include "tv_ui.hpp"
+#include "status_log.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -139,7 +140,10 @@ void Screen::render(const char* status, uint64_t rx_bytes, uint64_t tx_bytes, co
         draw_text(fb, 32, y, lines[i].c_str(), col, 2);
         y += 22;
     }
+    app_log::timings().current_stage = "tv_flip";
+    uint64_t flip_start = app_log::now_ms();
     sceVideoOutSubmitFlip(video_, cur_fb_, ORBIS_VIDEO_OUT_FLIP_VSYNC, frame_id_++);
+    app_log::record_timing("tv_flip", app_log::now_ms() - flip_start, "sceVideoOutSubmitFlip");
     cur_fb_ ^= 1;
 }
 

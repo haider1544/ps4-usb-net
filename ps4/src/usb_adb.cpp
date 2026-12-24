@@ -72,6 +72,8 @@ static constexpr uint32_t A_OKAY = 0x59414b4fu;
 static constexpr uint32_t A_CLSE = 0x45534c43u;
 static constexpr uint32_t A_WRTE = 0x45545257u;
 static constexpr int32_t ADB_USB_ERROR_TIMEOUT = -2145124097;
+static constexpr int32_t ADB_USB_ERROR_IO = -2145124346;
+static constexpr int32_t ADB_USB_ERROR_NO_DEVICE = -2145124348;
 static constexpr int32_t ADB_ERR_NO_DEVICE = -1000;
 static constexpr int32_t ADB_ERR_TX_HEADER_SHORT = -1001;
 static constexpr int32_t ADB_ERR_TX_PAYLOAD_SHORT = -1002;
@@ -203,12 +205,17 @@ void AdbUsb::disconnect() {
     iface_num_ = -1;
 }
 
+bool AdbUsb::needs_device_reconnect() const {
+    return !dev_handle_ || last_error_code_ == ADB_USB_ERROR_IO ||
+        last_error_code_ == ADB_USB_ERROR_NO_DEVICE || last_error_code_ == ADB_ERR_NO_DEVICE;
+}
+
 bool AdbUsb::send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void* data, uint32_t len) {
     AdbMsg msg{cmd, arg0, arg1, len, len ? calc_sum(data, len) : 0, cmd ^ 0xFFFFFFFFu};
     int32_t xfer = 0;
     auto* h = static_cast<usbd_device_handle*>(dev_handle_);
     int32_t rc = fn_BulkTransfer(h, ep_out_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, 2000);
-    if (rc == -2145124346 || rc == -2145124348) { last_error_code_ = rc; app_log::log("[adb] tx device error rc=%d", rc); tunnel_open_ = false; peer_ready_ = false; io_failed_ = true; return false; }
+    if (rc == ADB_USB_ERROR_IO || rc == ADB_USB_ERROR_NO_DEVICE) { last_error_code_ = rc; app_log::log("[adb] tx device error rc=%d", rc); tunnel_open_ = false; peer_ready_ = false; io_failed_ = true; return false; }
     if (rc != 0 || xfer != sizeof(msg)) { last_error_code_ = rc != 0 ? rc : ADB_ERR_TX_HEADER_SHORT; app_log::log("[adb] tx hdr err rc=%d x=%d", rc, xfer); io_failed_ = true; tunnel_open_ = false; peer_ready_ = false; return false; }
     if (len > 0) {
         rc = fn_BulkTransfer(h, ep_out_, const_cast<uint8_t*>(static_cast<const uint8_t*>(data)), static_cast<int32_t>(len), &xfer, 2000);
@@ -235,7 +242,7 @@ bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t*
         }
         header_bytes += static_cast<uint32_t>(xfer);
         if (!complete_header) rx_header_bytes_ = header_bytes;
-        if (rrc == -2145124346 || rrc == -2145124348) {
+        if (rrc == ADB_USB_ERROR_IO || rrc == ADB_USB_ERROR_NO_DEVICE) {
             last_error_code_ = rrc;
             rx_header_bytes_ = 0;
             app_log::log("[adb] rx device error rc=%d", rrc);

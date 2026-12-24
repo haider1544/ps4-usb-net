@@ -21,6 +21,10 @@ struct TimingStats {
     uint64_t connect_last_ms = 0, connect_max_ms = 0;
     uint64_t ui_last_ms = 0, ui_max_ms = 0;
     uint64_t http_last_ms = 0, http_max_ms = 0;
+    uint64_t loop_last_ms = 0, loop_max_ms = 0;
+    uint64_t usb_connect_last_ms = 0, usb_connect_max_ms = 0;
+    uint64_t tunnel_open_last_ms = 0, tunnel_open_max_ms = 0;
+    uint64_t tv_flip_last_ms = 0, tv_flip_max_ms = 0;
 };
 
 inline TimingStats& timings() {
@@ -88,14 +92,20 @@ inline void record_timing(const char* stage, uint64_t elapsed_ms, const char* de
     else if (std::strcmp(stage, "connect") == 0) { last = &stats.connect_last_ms; maximum = &stats.connect_max_ms; }
     else if (std::strcmp(stage, "ui") == 0) { last = &stats.ui_last_ms; maximum = &stats.ui_max_ms; }
     else if (std::strcmp(stage, "http") == 0) { last = &stats.http_last_ms; maximum = &stats.http_max_ms; }
+    else if (std::strcmp(stage, "loop_total") == 0) { last = &stats.loop_last_ms; maximum = &stats.loop_max_ms; }
+    else if (std::strcmp(stage, "usb_connect") == 0) { last = &stats.usb_connect_last_ms; maximum = &stats.usb_connect_max_ms; }
+    else if (std::strcmp(stage, "tunnel_open") == 0) { last = &stats.tunnel_open_last_ms; maximum = &stats.tunnel_open_max_ms; }
+    else if (std::strcmp(stage, "tv_flip") == 0) { last = &stats.tv_flip_last_ms; maximum = &stats.tv_flip_max_ms; }
     if (!last) return;
     *last = elapsed_ms;
     if (elapsed_ms > *maximum) *maximum = elapsed_ms;
     if (elapsed_ms > 50) {
-        stats.last_slow_stage = stage;
-        stats.last_slow_ms = elapsed_ms;
-        std::snprintf(stats.last_slow_detail, sizeof(stats.last_slow_detail), "%s", detail ? detail : "-");
-        log("[slow] stage=%s ms=%llu detail=%s", stage, static_cast<unsigned long long>(elapsed_ms), stats.last_slow_detail);
+        if (elapsed_ms > stats.last_slow_ms) {
+            stats.last_slow_stage = stage;
+            stats.last_slow_ms = elapsed_ms;
+            std::snprintf(stats.last_slow_detail, sizeof(stats.last_slow_detail), "%s", detail ? detail : "-");
+        }
+        log("[slow] stage=%s ms=%llu detail=%s", stage, static_cast<unsigned long long>(elapsed_ms), detail ? detail : "-");
     }
 }
 
