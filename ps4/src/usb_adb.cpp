@@ -217,40 +217,56 @@ bool AdbUsb::send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void*
     return true;
 }
 
-bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t* buf, uint32_t* len, uint32_t max_len, int timeout_ms) {
+bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t* buf, uint32_t* len, uint32_t max_len, int timeout_ms, bool complete_header) {
     AdbMsg msg{};
-    int32_t xfer = 0;
     auto* h = static_cast<usbd_device_handle*>(dev_handle_);
-    uint32_t remaining = sizeof(msg) - rx_header_bytes_;
-    int32_t rrc = fn_BulkTransfer(h, ep_in_, rx_header_ + rx_header_bytes_, static_cast<int32_t>(remaining), &xfer, static_cast<uint32_t>(timeout_ms));
-    last_rrc_ = rrc;
-    if (xfer < 0 || static_cast<uint32_t>(xfer) > remaining) {
-        last_error_code_ = ADB_ERR_RX_HEADER_SHORT;
-        io_failed_ = true;
-        return false;
-    }
-    rx_header_bytes_ += static_cast<uint32_t>(xfer);
-    if (rrc == -2145124346 || rrc == -2145124348) {
-        last_error_code_ = rrc;
-        rx_header_bytes_ = 0;
-        app_log::log("[adb] rx device error rc=%d", rrc);
-        tunnel_open_ = false;
-        peer_ready_ = false;
-        io_failed_ = true;
-        return false;
-    }
-    bool idle_timeout = xfer == 0 &&
-        (rrc == 0 || rrc == -7 || rrc == -110 || rrc == -2145124345 || rrc == ADB_USB_ERROR_TIMEOUT);
-    if (!idle_timeout) {
-        last_error_code_ = rrc;
-        io_failed_ = true;
-    }
-    if (io_failed_ || rx_header_bytes_ < sizeof(msg)) {
-        if (!idle_timeout) app_log::log("[adb] rx rc=%d x=%d", rrc, xfer);
-        return false;
-    }
-    std::memcpy(&msg, rx_header_, sizeof(msg));
-    rx_header_bytes_ = 0;
+    uint8_t handshake_header[sizeof(msg)] = {};
+    uint8_t* header = complete_header ? handshake_header : rx_header_;
+    uint32_t header_bytes = complete_header ? 0 : rx_header_bytes_;
+    do {
+        int32_t xfer = 0;
+        uint32_t remaining = sizeof(msg) - header_bytes;
+        int32_t rrc = fn_BulkTransfer(h, ep_in_, header + header_bytes, static_cast<int32_t>(remaining), &xfer, static_cast<uint32_t>(timeout_ms));
+        last_rrc_ = rrc;
+        if (xfer < 0 || static_cast<uint32_t>(xfer) > remaining) {
+            last_error_code_ = ADB_ERR_RX_HEADER_SHORT;
+            io_failed_ = true;
+            return false;
+        }
+        header_bytes += static_cast<uint32_t>(xfer);
+        if (!complete_header) rx_header_bytes_ = header_bytes;
+        if (rrc == -2145124346 || rrc == -2145124348) {
+            last_error_code_ = rrc;
+            rx_header_bytes_ = 0;
+            app_log::log("[adb] rx device error rc=%d", rrc);
+            tunnel_open_ = false;
+            peer_ready_ = false;
+            io_failed_ = true;
+            return false;
+        }
+        bool idle_timeout = xfer == 0 &&
+            (rrc == 0 || rrc == -7 || rrc == -110 || rrc == -2145124345 || rrc == ADB_USB_ERROR_TIMEOUT);
+        if (idle_timeout) {
+            if (complete_header && header_bytes > 0) {
+                last_error_code_ = ADB_ERR_RX_HEADER_SHORT;
+                io_failed_ = true;
+                app_log::log("[adb] rx header timeout bytes=%u/%zu", header_bytes, sizeof(msg));
+            }
+            return false;
+        }
+        if (rrc != 0) {
+            last_error_code_ = rrc;
+            io_failed_ = true;
+        }
+        if (io_failed_) {
+            app_log::log("[adb] rx rc=%d x=%d", rrc, xfer);
+            return false;
+        }
+        if (header_bytes == sizeof(msg)) break;
+        if (!complete_header) return false;
+    } while (header_bytes < sizeof(msg));
+    std::memcpy(&msg, header, sizeof(msg));
+    if (!complete_header) rx_header_bytes_ = 0;
     if (msg.magic != (msg.command ^ 0xFFFFFFFFu)) { last_error_code_ = ADB_ERR_BAD_MAGIC; app_log::log("[adb] bad magic %08x", msg.command); io_failed_ = true; return false; }
     if (msg.data_length > max_len) { last_error_code_ = ADB_ERR_RX_TOO_BIG; app_log::log("[adb] too big %u", msg.data_length); io_failed_ = true; return false; }
     uint32_t got = 0;
@@ -332,7 +348,7 @@ bool AdbUsb::connect_device() {
         if (io_failed_) { disconnect(); return false; }
         if (idle_) idle_();
         uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
-        if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), 300)) continue;
+        if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), 300, true)) continue;
         if (cmd == A_CNXN) {
             app_log::log("[adb] Connected!\n");
             return true;
