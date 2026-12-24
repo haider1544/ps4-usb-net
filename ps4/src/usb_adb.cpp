@@ -182,6 +182,7 @@ bool AdbUsb::init() {
 void AdbUsb::disconnect() {
     tunnel_open_ = false;
     peer_ready_ = false;
+    io_failed_ = false;
     tx_queue_.clear();
     if (dev_handle_) {
         auto* h = static_cast<usbd_device_handle*>(dev_handle_);
@@ -196,13 +197,12 @@ bool AdbUsb::send_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void*
     AdbMsg msg{cmd, arg0, arg1, len, len ? calc_sum(data, len) : 0, cmd ^ 0xFFFFFFFFu};
     int32_t xfer = 0;
     auto* h = static_cast<usbd_device_handle*>(dev_handle_);
-    int32_t rc = fn_BulkTransfer(h, ep_out_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, 2000);
-    if (rc == -2145124346 || rc == -2145124348) { tunnel_open_ = false; peer_ready_ = false; return false; }
-    if (rc != 0 || xfer != sizeof(msg)) { app_log::log("[adb] tx hdr err rc=%d x=%d", rc, xfer); return false; }
+    int32_t rc = fn_BulkTransfer(h, ep_out_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, 100);
+    if (rc == -2145124346 || rc == -2145124348) { tunnel_open_ = false; peer_ready_ = false; io_failed_ = true; return false; }
+    if (rc != 0 || xfer != sizeof(msg)) { app_log::log("[adb] tx hdr err rc=%d x=%d", rc, xfer); io_failed_ = true; tunnel_open_ = false; peer_ready_ = false; return false; }
     if (len > 0) {
-        rc = fn_BulkTransfer(h, ep_out_, const_cast<uint8_t*>(static_cast<const uint8_t*>(data)), static_cast<int32_t>(len), &xfer, 2000);
-        if (rc != 0 || xfer != static_cast<int32_t>(len)) { app_log::log("[adb] tx pay err rc=%d x=%d/%u", rc, xfer, len); return false; }
-        
+        rc = fn_BulkTransfer(h, ep_out_, const_cast<uint8_t*>(static_cast<const uint8_t*>(data)), static_cast<int32_t>(len), &xfer, 100);
+        if (rc != 0 || xfer != static_cast<int32_t>(len)) { app_log::log("[adb] tx pay err rc=%d x=%d/%u", rc, xfer, len); io_failed_ = true; tunnel_open_ = false; peer_ready_ = false; return false; }
     }
     return true;
 }
@@ -213,14 +213,23 @@ bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t*
     auto* h = static_cast<usbd_device_handle*>(dev_handle_);
     int32_t rrc = fn_BulkTransfer(h, ep_in_, reinterpret_cast<uint8_t*>(&msg), sizeof(msg), &xfer, static_cast<uint32_t>(timeout_ms));
     last_rrc_ = rrc;
-    if (rrc != 0 || xfer != sizeof(msg)) { if (rrc == -2145124346 || rrc == -2145124348) { tunnel_open_ = false; peer_ready_ = false; return false; }
-    if (rrc != -7 && rrc != -110 && rrc != -2145124345 && rrc != 0) app_log::log("[adb] rx rc=%d x=%d", rrc, xfer); return false; }
-    if (msg.magic != (msg.command ^ 0xFFFFFFFFu)) { app_log::log("[adb] bad magic %08x", msg.command); return false; }
-    if (msg.data_length > max_len) { app_log::log("[adb] too big %u", msg.data_length); return false; }
+    if (rrc != 0 || xfer != sizeof(msg)) {
+        if (rrc == -2145124346 || rrc == -2145124348) {
+            tunnel_open_ = false;
+            peer_ready_ = false;
+            io_failed_ = true;
+            return false;
+        }
+        if (xfer != 0 || rrc == 0 || (rrc != -7 && rrc != -110 && rrc != -2145124345)) io_failed_ = true;
+        if (rrc != -7 && rrc != -110 && rrc != -2145124345 && rrc != 0) app_log::log("[adb] rx rc=%d x=%d", rrc, xfer);
+        return false;
+    }
+    if (msg.magic != (msg.command ^ 0xFFFFFFFFu)) { app_log::log("[adb] bad magic %08x", msg.command); io_failed_ = true; return false; }
+    if (msg.data_length > max_len) { app_log::log("[adb] too big %u", msg.data_length); io_failed_ = true; return false; }
     uint32_t got = 0;
     while (got < msg.data_length) {
         int32_t chunk = 0;
-        if (fn_BulkTransfer(h, ep_in_, buf + got, static_cast<int32_t>(msg.data_length - got), &chunk, 2000) != 0 || chunk <= 0) return false;
+        if (fn_BulkTransfer(h, ep_in_, buf + got, static_cast<int32_t>(msg.data_length - got), &chunk, 100) != 0 || chunk <= 0) { io_failed_ = true; return false; }
         got += static_cast<uint32_t>(chunk);
     }
     *cmd = msg.command; *arg0 = msg.arg0; *arg1 = msg.arg1; *len = msg.data_length;
@@ -228,6 +237,7 @@ bool AdbUsb::recv_packet(uint32_t* cmd, uint32_t* arg0, uint32_t* arg1, uint8_t*
 }
 
 bool AdbUsb::connect_device() {
+    io_failed_ = false;
     app_log::log("[usb] 3B:enter connect");
     if (idle_) idle_();
     if (dev_handle_) disconnect();
@@ -291,6 +301,7 @@ bool AdbUsb::connect_device() {
     bool sent_sig = false;
     static uint8_t buf[65536];
     for (int tries = 0; tries < 200; ++tries) {
+        if (io_failed_) { disconnect(); return false; }
         if (idle_) idle_();
         uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
         if (!recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), 300)) continue;
@@ -318,12 +329,13 @@ bool AdbUsb::open_tunnel(const char* service) {
     local_id_++;
     tunnel_open_ = false;
     peer_ready_ = false;
+    io_failed_ = false;
     tx_queue_.clear();
     return send_packet(A_OPEN, local_id_, 0, service, static_cast<uint32_t>(std::strlen(service) + 1));
 }
 
 void AdbUsb::flush_tx() {
-    if (!tunnel_open_ || !peer_ready_ || tx_queue_.empty()) return;
+    if (io_failed_ || !tunnel_open_ || !peer_ready_ || tx_queue_.empty()) return;
     std::vector<uint8_t> batch;
     batch.reserve(16384);
     while (!tx_queue_.empty() && batch.size() + tx_queue_.front().size() <= 16384) {
@@ -347,13 +359,22 @@ bool AdbUsb::send_tunnel_data(const uint8_t* data, size_t len) {
 
 int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
     if (!dev_handle_) return -1;
+    if (io_failed_) return -1;
     static uint8_t buf[65536];
     uint32_t cmd = 0, a0 = 0, a1 = 0, len = 0;
     bool got = recv_packet(&cmd, &a0, &a1, buf, &len, sizeof(buf), timeout_ms);
+    if (io_failed_) return -1;
     if (tunnel_open_ && !peer_ready_ && !tx_queue_.empty()) {
         struct timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t now = (uint64_t)ts.tv_sec*1000u + (uint64_t)ts.tv_nsec/1000000u;
-        if (now - last_wrte_ms_ >= 50) { retries_++; peer_ready_ = true; flush_tx(); }
+        if (now - last_wrte_ms_ >= 2000 && (!got || cmd != A_OKAY || a1 != local_id_)) {
+            retries_++;
+            app_log::log("[adb] WRTE ack timeout; restarting tunnel");
+            io_failed_ = true;
+            tunnel_open_ = false;
+            peer_ready_ = false;
+            return -1;
+        }
     }
     if (!got) return 0;
     if (cmd == A_OKAY && a1 == local_id_) {
@@ -366,8 +387,9 @@ int AdbUsb::poll_usb(OnTunnelDataFn on_data, void* user, int timeout_ms) {
         return 1;
     } else if (cmd == A_WRTE && a1 == local_id_) {
         wrte_rx_++; if (wrte_rx_ == 1) app_log::log("[adb] FIRST WRTE len=%u", len);
-        send_packet(A_OKAY, local_id_, remote_id_, nullptr, 0);
+        if (!send_packet(A_OKAY, local_id_, remote_id_, nullptr, 0)) return -1;
         flush_tx();
+        if (io_failed_) return -1;
         if (on_data && len > 0) on_data(buf, len, user);
         flush_tx();
         return 1;

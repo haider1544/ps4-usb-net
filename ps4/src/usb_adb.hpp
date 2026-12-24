@@ -45,6 +45,7 @@ private:
     uint32_t remote_id_ = 0;
     bool tunnel_open_ = false;
     bool peer_ready_ = false;
+    bool io_failed_ = false;
     uint64_t last_wrte_ms_ = 0;
     uint32_t okay_rx_ = 0, wrte_tx_ = 0, wrte_rx_ = 0, retries_ = 0, last_cmd_ = 0;
     int32_t last_rrc_ = 0;

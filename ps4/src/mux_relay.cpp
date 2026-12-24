@@ -20,16 +20,18 @@ static constexpr uint8_t CMD_OPEN  = 1;
 static constexpr uint8_t CMD_DATA  = 2;
 static constexpr uint8_t CMD_CLOSE = 3;
 
-enum class St { GREET, REQ, RELAY, CLOSED };
+enum class St { GREET, REQ, CONNECTING, RELAY, CLOSED };
 
-static void tune(int fd) {
+static bool tune(int fd) {
     int fl = ::fcntl(fd, F_GETFL, 0);
     if (fl >= 0) ::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
     int one = 1;
+    if (::setsockopt(fd, SOL_SOCKET, 0x1200, &one, sizeof(one)) != 0) return false;
     ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     struct timeval tv{0, 500000};
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    return true;
 }
 
 struct DnsEntry { char host[128]; uint32_t ip; };
@@ -173,15 +175,26 @@ struct Relay::Impl {
                 }
             }
             int rfd = ::socket(AF_INET, SOCK_STREAM, 0); if (rfd < 0) { close_chan(c); return; }
-            tune(rfd);
+            if (!tune(rfd)) {
+                app_log::log("[s5] nonblocking setup failed %s err=%d", label, errno);
+                ::close(rfd);
+                uint8_t r[10] = {5, 1, 0, 1, 0, 0, 0, 0, 0, 0};
+                send_frame(c.id, CMD_DATA, r, 10);
+                close_chan(c);
+                return;
+            }
             int rc = ::connect(rfd, (struct sockaddr*)&dst, sizeof(dst));
             if (rc != 0 && errno != EINPROGRESS && errno != EWOULDBLOCK) {
                 app_log::log("[s5] conn fail %s err=%d", label, errno);
                 ::close(rfd); uint8_t r[10] = {5, 5, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10); close_chan(c); return;
             }
-            c.rfd = rfd; c.conn_ok = (rc == 0); c.st = St::RELAY;
-            /* quiet */
-            uint8_t r[10] = {5, 0, 0, 1, 0, 0, 0, 0, 0, 0}; send_frame(c.id, CMD_DATA, r, 10);
+            c.rfd = rfd;
+            c.conn_ok = (rc == 0);
+            c.st = c.conn_ok ? St::RELAY : St::CONNECTING;
+            if (c.conn_ok) {
+                uint8_t r[10] = {5, 0, 0, 1, 0, 0, 0, 0, 0, 0};
+                send_frame(c.id, CMD_DATA, r, 10);
+            }
             if (!c.in.empty()) { c.c2r.insert(c.c2r.end(), c.in.begin(), c.in.end()); c.in.clear(); }
         }
     }
@@ -223,6 +236,11 @@ void Relay::poll(int timeout_ms, bool allow_read) {
     std::vector<struct pollfd> fds; std::vector<size_t> idxs;
     for (size_t i = 0; i < impl_->chans.size(); ++i) {
         const auto& c = impl_->chans[i];
+        if (c.st == St::CONNECTING && c.rfd >= 0) {
+            fds.push_back({c.rfd, POLLOUT, 0});
+            idxs.push_back(i);
+            continue;
+        }
         if (c.st == St::RELAY && c.rfd >= 0) {
             short ev = 0; if (allow_read && c.conn_ok) ev |= POLLIN; if (!c.conn_ok || !c.c2r.empty()) ev |= POLLOUT;
             fds.push_back({c.rfd, ev, 0}); idxs.push_back(i);
@@ -234,6 +252,21 @@ void Relay::poll(int timeout_ms, bool allow_read) {
         uint8_t tmp[4096];
         for (size_t k = 0; k < fds.size(); ++k) {
             auto& c = impl_->chans[idxs[k]]; short rev = fds[k].revents;
+            if (c.st == St::CONNECTING && (rev & (POLLOUT | POLLERR | POLLHUP))) {
+                int err = 0; socklen_t el = sizeof(err);
+                if (::getsockopt(c.rfd, SOL_SOCKET, SO_ERROR, &err, &el) != 0) err = errno;
+                if (err != 0) {
+                    app_log::log("[s5] conn failed err=%d", err);
+                    uint8_t r[10] = {5, 5, 0, 1, 0, 0, 0, 0, 0, 0};
+                    impl_->send_frame(c.id, CMD_DATA, r, 10);
+                    impl_->close_chan(c);
+                    continue;
+                }
+                c.conn_ok = true;
+                c.st = St::RELAY;
+                uint8_t r[10] = {5, 0, 0, 1, 0, 0, 0, 0, 0, 0};
+                impl_->send_frame(c.id, CMD_DATA, r, 10);
+            }
             if (!c.conn_ok && (rev & (POLLOUT | POLLERR | POLLHUP))) {
                 int err = 0; socklen_t el = sizeof(err); ::getsockopt(c.rfd, SOL_SOCKET, SO_ERROR, &err, &el);
                 if (err == 0) c.conn_ok = true; else { app_log::log("[s5] X so=%d", err); impl_->close_chan(c); continue; }

@@ -22,6 +22,8 @@ import java.net.ServerSocket
 import java.net.URL
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import java.io.EOFException
+import java.io.FileInputStream
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -122,18 +124,61 @@ class MainActivity : AppCompatActivity() {
                                 val c = activeSrv.accept()
                                 Thread {
                                     try {
-                                        val r = c.getInputStream().bufferedReader()
-                                        val first = r.readLine() ?: ""
-                                        while (true) { val l = r.readLine(); if (l.isNullOrEmpty()) break }
-                                        val hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: ${pkgFile.length()}\r\nConnection: close\r\n\r\n"
+                                        val reader = c.getInputStream().bufferedReader()
+                                        val request = reader.readLine() ?: throw EOFException("Empty package request")
+                                        val method = request.substringBefore(' ')
+                                        var rangeHeader: String? = null
+                                        while (true) {
+                                            val line = reader.readLine() ?: break
+                                            if (line.isEmpty()) break
+                                            val separator = line.indexOf(':')
+                                            if (separator > 0 && line.substring(0, separator).equals("Range", ignoreCase = true)) {
+                                                rangeHeader = line.substring(separator + 1).trim()
+                                            }
+                                        }
+                                        val fileLength = pkgFile.length()
+                                        val range = rangeHeader?.let { value ->
+                                            val match = Regex("""bytes=(\d+)-(\d*)""", RegexOption.IGNORE_CASE).matchEntire(value)
+                                                ?: return@let null
+                                            val start = match.groupValues[1].toLongOrNull() ?: return@let null
+                                            val requestedEnd = match.groupValues[2].takeIf { it.isNotEmpty() }?.toLongOrNull()
+                                            if (start >= fileLength || (requestedEnd != null && requestedEnd < start)) {
+                                                null
+                                            } else {
+                                                start to minOf(requestedEnd ?: (fileLength - 1), fileLength - 1)
+                                            }
+                                        }
                                         val out = c.getOutputStream()
-                                        out.write(hdr.toByteArray())
-                                        if (!first.startsWith("HEAD")) {
-                                            pkgFile.inputStream().use { it.copyTo(out) }
-                                            TunnelStats.log("Sent PKG to PS4!")
+                                        if (rangeHeader != null && range == null) {
+                                            out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$fileLength\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                                        } else {
+                                            val start = range?.first ?: 0L
+                                            val end = range?.second ?: (fileLength - 1)
+                                            val contentLength = if (fileLength == 0L) 0 else end - start + 1
+                                            val status = if (range != null) "206 Partial Content" else "200 OK"
+                                            val contentRange = if (range != null) "Content-Range: bytes $start-$end/$fileLength\r\n" else ""
+                                            val hdr = "HTTP/1.1 $status\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n$contentRange" +
+                                                "Content-Length: $contentLength\r\nConnection: close\r\n\r\n"
+                                            out.write(hdr.toByteArray())
+                                            if (method != "HEAD" && contentLength > 0) {
+                                                FileInputStream(pkgFile).use { input ->
+                                                    input.channel.position(start)
+                                                    val buffer = ByteArray(16 * 1024)
+                                                    var remaining = contentLength
+                                                    while (remaining > 0) {
+                                                        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                                                        if (count < 0) throw EOFException("Package ended before requested range")
+                                                        out.write(buffer, 0, count)
+                                                        remaining -= count
+                                                    }
+                                                }
+                                                TunnelStats.log("Sent PKG bytes $start-${end} to PS4")
+                                            }
                                         }
                                         out.flush()
-                                    } catch (_: Exception) {} finally { try { c.close() } catch (_: Exception) {} }
+                                    } catch (e: Exception) {
+                                        TunnelStats.log("Package server error: ${e.message}")
+                                    } finally { try { c.close() } catch (_: Exception) {} }
                                 }.start()
                             }
                         } catch (_: Exception) {} finally { try { activeSrv.close() } catch (_: Exception) {} }

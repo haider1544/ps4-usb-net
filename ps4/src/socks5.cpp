@@ -13,14 +13,17 @@
 #include <unistd.h>
 #include <vector>
 namespace socks5 {
-static void tune(int fd) {
+static bool tune(int fd) {
     int fl = ::fcntl(fd, F_GETFL, 0); if (fl >= 0) ::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-    int one = 1; ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    int one = 1;
+    if (::setsockopt(fd, SOL_SOCKET, 0x1200, &one, sizeof(one)) != 0) return false;
+    ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     struct timeval tv{0, 200000};
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    return true;
 }
-enum class St { GREET, REQ, RELAY, CLOSED };
+enum class St { GREET, REQ, CONNECTING, RELAY, CLOSED };
 struct Cli { int cfd=-1, rfd=-1; St st=St::GREET; std::vector<uint8_t> in, c2r, r2c; };
 static std::vector<Cli> g_c;
 Server::Server() = default;
@@ -28,7 +31,8 @@ Server::~Server() { stop(); }
 bool Server::start(uint16_t port) {
     stop();
     int fd = ::socket(AF_INET, SOCK_STREAM, 0); if (fd < 0) return false;
-    int one = 1; ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)); tune(fd);
+    int one = 1; ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    if (!tune(fd)) { ::close(fd); app_log::log("[s5] nonblocking setup failed err=%d", errno); return false; }
     struct sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_ANY); a.sin_port = htons(port);
     if (::bind(fd, (struct sockaddr*)&a, sizeof(a)) != 0 || ::listen(fd, 16) != 0) {
         ::close(fd); app_log::log("[s5] bind :%u failed err=%d", port, errno); return false;
@@ -72,10 +76,19 @@ static void handshake(Cli& c, uint64_t& txb) {
             dst.sin_addr = ((struct sockaddr_in*)res->ai_addr)->sin_addr; ::freeaddrinfo(res);
         } else { uint8_t r[10]={5,8,0,1,0,0,0,0,0,0}; c.r2c.insert(c.r2c.end(),r,r+10); s_nb(c.cfd,c.r2c,txb); c.st=St::CLOSED; return; }
         c.in.erase(c.in.begin(), c.in.begin() + need);
-        int rfd = ::socket(AF_INET, SOCK_STREAM, 0); if (rfd < 0) { c.st = St::CLOSED; return; } tune(rfd);
+        int rfd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (rfd < 0 || !tune(rfd)) {
+            if (rfd >= 0) ::close(rfd);
+            uint8_t r[10]={5,1,0,1,0,0,0,0,0,0}; c.r2c.insert(c.r2c.end(),r,r+10); s_nb(c.cfd,c.r2c,txb); c.st=St::CLOSED; return;
+        }
         int rc = ::connect(rfd, (struct sockaddr*)&dst, sizeof(dst));
-        if (rc != 0 && errno != EINPROGRESS) { ::close(rfd); uint8_t r[10]={5,5,0,1,0,0,0,0,0,0}; c.r2c.insert(c.r2c.end(),r,r+10); s_nb(c.cfd,c.r2c,txb); c.st=St::CLOSED; return; }
-        c.rfd = rfd; uint8_t r[10]={5,0,0,1,0,0,0,0,0,0}; c.r2c.insert(c.r2c.end(),r,r+10); c.st = St::RELAY;
+        if (rc != 0 && errno != EINPROGRESS && errno != EWOULDBLOCK && errno != EALREADY) { ::close(rfd); uint8_t r[10]={5,5,0,1,0,0,0,0,0,0}; c.r2c.insert(c.r2c.end(),r,r+10); s_nb(c.cfd,c.r2c,txb); c.st=St::CLOSED; return; }
+        c.rfd = rfd;
+        if (rc == 0) {
+            uint8_t r[10]={5,0,0,1,0,0,0,0,0,0}; c.r2c.insert(c.r2c.end(),r,r+10); c.st = St::RELAY;
+        } else {
+            c.st = St::CONNECTING;
+        }
         if (!c.in.empty()) { c.c2r.insert(c.c2r.end(), c.in.begin(), c.in.end()); c.in.clear(); }
     }
 }
@@ -84,13 +97,16 @@ void Server::poll(int timeout_ms) {
     for (int k = 0; k < 4; ++k) {
         struct pollfd spfd{listen_fd_, POLLIN, 0}; if (::poll(&spfd, 1, 0) <= 0 || !(spfd.revents & POLLIN)) break;
         int cfd = ::accept(listen_fd_, nullptr, nullptr); if (cfd < 0) break;
-        tune(cfd); g_c.push_back(Cli{cfd,-1,St::GREET,{},{},{}}); total_conns_++;
+        if (!tune(cfd)) { ::close(cfd); continue; }
+        g_c.push_back(Cli{cfd,-1,St::GREET,{},{},{} }); total_conns_++;
     }
     if (g_c.empty()) { if (timeout_ms > 0) usleep(timeout_ms * 1000); active_conns_ = 0; return; }
     std::vector<struct pollfd> fds; fds.reserve(g_c.size()*2);
     for (const auto& c : g_c) {
         fds.push_back({c.cfd, short(POLLIN | (c.r2c.empty()?0:POLLOUT)), 0});
-        fds.push_back({c.rfd, short((c.rfd>=0)?(POLLIN | (c.c2r.empty()?0:POLLOUT)):0), 0});
+        short re = 0;
+        if (c.rfd >= 0) re = c.st == St::CONNECTING ? POLLOUT : short(POLLIN | (c.c2r.empty()?0:POLLOUT));
+        fds.push_back({c.rfd, re, 0});
     }
     ::poll(fds.data(), (nfds_t)fds.size(), timeout_ms);
     uint8_t tmp[4096];
@@ -102,6 +118,15 @@ void Server::poll(int timeout_ms) {
             else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) c.st = St::CLOSED;
         }
         if (c.st != St::CLOSED && c.st != St::RELAY) handshake(c, tx_bytes_);
+        if (c.st == St::CONNECTING && (rr & (POLLOUT|POLLERR|POLLHUP))) {
+            int err = 0; socklen_t el = sizeof(err);
+            if (::getsockopt(c.rfd, SOL_SOCKET, SO_ERROR, &err, &el) != 0) err = errno;
+            if (err != 0) {
+                uint8_t r[10]={5,5,0,1,0,0,0,0,0,0}; c.r2c.insert(c.r2c.end(),r,r+10); s_nb(c.cfd,c.r2c,tx_bytes_); c.st=St::CLOSED;
+            } else {
+                uint8_t r[10]={5,0,0,1,0,0,0,0,0,0}; c.r2c.insert(c.r2c.end(),r,r+10); c.st=St::RELAY;
+            }
+        }
         if (c.st != St::CLOSED && !c.r2c.empty() && !s_nb(c.cfd, c.r2c, tx_bytes_)) c.st = St::CLOSED;
         if (c.st == St::RELAY && c.rfd >= 0) {
             if (!c.c2r.empty() && !s_nb(c.rfd, c.c2r, rx_bytes_)) c.st = St::CLOSED;
